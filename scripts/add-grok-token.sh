@@ -51,7 +51,7 @@ if [ -z "$PID" ]; then
 else
   api -X PUT "$B/apps/$APP/policies/$PID" -d "$P" | ok
 fi
-echo "2. ポリシー: Service Auth（$APP_TOKEN_NAME と $TOKEN_NAME）"
+echo "2. ポリシー: Service Auth（$APP_TOKEN_NAME と ${TOKEN_NAME}）"
 
 # 3. Worker secret
 APP_CID=$(security find-generic-password -s tayori-token -a client-id -w)

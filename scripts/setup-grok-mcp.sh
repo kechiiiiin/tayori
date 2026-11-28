@@ -47,7 +47,7 @@ if [ -z "$PID" ]; then
 else
   api -X PUT "$B/apps/$APP/policies/$PID" -d "$P" | ok
 fi
-echo "1. Access アプリ $APP_NAME（/mcp と OAuth の確認だけ素通し）"
+echo "1. Access アプリ ${APP_NAME}（/mcp と OAuth の確認だけ素通し）"
 
 # 2. トークン（英数字 48 文字）
 TOKEN=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 48)
@@ -67,5 +67,5 @@ NO=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: applicatio
 YES=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" -d "$INIT" "https://$HOST/mcp")
 WK=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/.well-known/oauth-protected-resource")
 unset TOKEN
-echo "4. トークン無し $NO（401 なら正しい）・トークン付き $YES（200 なら正しい）・OAuth の確認 $WK（404 なら正しい）"
+echo "4. トークン無し ${NO}（401 なら正しい）・トークン付き ${YES}（200 なら正しい）・OAuth の確認 ${WK}（404 なら正しい）"
 [ "$NO" = 401 ] && [ "$YES" = 200 ] && [ "$WK" = 404 ] && echo "完了" || { echo "期待と違う応答があります" >&2; exit 1; }
