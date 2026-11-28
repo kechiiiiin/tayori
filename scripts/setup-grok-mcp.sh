@@ -50,7 +50,7 @@ fi
 echo "1. Access アプリ ${APP_NAME}（/mcp と OAuth の確認だけ素通し）"
 
 # 2. トークン（英数字 48 文字）
-TOKEN=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 48)
+TOKEN=$(openssl rand -base64 96 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-48)  # tr | head は pipefail で SIGPIPE(141) になり黙って止まる
 security add-generic-password -U -s "$KC" -a token -w "$TOKEN"
 echo "2. トークンをキーチェーン $KC に保存"
 
