@@ -57,7 +57,8 @@ echo "2. トークンをキーチェーン $KC に保存"
 # 3. Worker secret（失敗はそのまま画面に出す）
 export CLOUDFLARE_API_TOKEN=$(security find-generic-password -s cloudflare-deploy-token -w)
 printf '%s' "$TOKEN" | npx wrangler secret put MCP_TOKENS
-npx wrangler secret list | grep -q '"MCP_TOKENS"' || { echo "MCP_TOKENS が Worker に見当たりません" >&2; exit 1; }
+SECRETS=$(npx wrangler secret list)  # grep -q を直接つなぐと先に閉じて SIGPIPE になりうるので、一度受けてから探す
+case "$SECRETS" in *'"MCP_TOKENS"'*) ;; *) echo "MCP_TOKENS が Worker に見当たりません" >&2; exit 1 ;; esac
 echo "3. Worker secret MCP_TOKENS を設定"
 
 # 4. 本番で確かめる（反映を少し待つ）
