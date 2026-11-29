@@ -117,6 +117,8 @@ shots-x-only:
 	# 訳に時間がかかるとき（-tayoriSocialSlowTranslate・デモの英語1件に30秒）: 更新中は今の一覧の上に「翻訳中…」→ 8 秒で打ち切って入ったカードは本文が「翻訳中…」
 	$(call shoot_after,$(PHONE_SIM),iphone-23-x-refresh-translating,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialSlowTranslate -tayoriSocialDemoRefresh,5)
 	$(call shoot_after,$(PHONE_SIM),iphone-24-x-card-translating,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialSlowTranslate -tayoriSocialDemoRefresh,16)
+	# 動画の投稿（サムネイル＋再生印・自動再生しない）まで送る
+	$(call shoot,$(PHONE_SIM),iphone-26-x-video-thumb,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialScrollVideo)
 	# 画像を押したときのアプリ内ビューア（X へは行かない）
 	$(call shoot,$(PHONE_SIM),iphone-25-x-media-viewer,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialViewer)
 

@@ -352,4 +352,89 @@ final class SocialTests: XCTestCase {
         XCTAssertEqual(store.translator.state(for: page[1]), .translated("訳:" + english))
         clock.fire()
     }
+
+    // MARK: - 動画のサムネイル・ビューアの並び
+
+    func testThumbnailKeyIsStablePerURLAndDiffers() {
+        let a = URL(string: "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/1280x720/a.mp4")!
+        let b = URL(string: "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/1280x720/b.mp4")!
+        XCTAssertEqual(SocialVideoThumbnails.key(for: a), SocialVideoThumbnails.key(for: a))
+        XCTAssertNotEqual(SocialVideoThumbnails.key(for: a), SocialVideoThumbnails.key(for: b))
+        XCTAssertEqual(SocialVideoThumbnails.key(for: a).count, 64)
+    }
+
+    private func solid(_ color: UIColor) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { c in
+            color.setFill(); c.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+    }
+
+    func testThumbnailStoreSavesToDiskAndReadsBack() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thumbs-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = URL(string: "https://video.twimg.com/x/vid/a.mp4")!
+        let calls = Counter()
+        let store = SocialVideoThumbnails(directory: dir) { _, _ in calls.bump(); return self.solid(.red) }
+        XCTAssertNil(store.cached(for: url))
+        let first = await store.image(for: url)
+        XCTAssertNotNil(first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(for: url).path))
+        // 同じ URL は二度作らない（メモリ）
+        _ = await store.image(for: url)
+        XCTAssertEqual(calls.value, 1)
+        // 作り直した（再起動した）ストアでもディスクから読める・作らない
+        let again = SocialVideoThumbnails(directory: dir) { _, _ in calls.bump(); return nil }
+        XCTAssertNotNil(again.cached(for: url))
+        _ = await again.image(for: url)
+        XCTAssertEqual(calls.value, 1)
+    }
+
+    func testThumbnailFailureIsNotRetriedAndNotSaved() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thumbs-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = URL(string: "https://video.twimg.com/x/vid/broken.mp4")!
+        let calls = Counter()
+        let store = SocialVideoThumbnails(directory: dir) { _, _ in calls.bump(); return nil }
+        let r1 = await store.image(for: url)
+        let r2 = await store.image(for: url)
+        XCTAssertNil(r1)
+        XCTAssertNil(r2)
+        XCTAssertEqual(calls.value, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL(for: url).path))
+    }
+
+    func testViewerPagesMixImagesAndVideos() {
+        let media = [
+            SocialMedia(type: "image", url: "https://pbs.twimg.com/a.jpg"),
+            SocialMedia(type: "video", url: "https://video.twimg.com/x/vid/avc1/1280x720/v.mp4"),
+            SocialMedia(type: "gif", url: "https://video.twimg.com/tweet_video/g.mp4"),
+        ]
+        let item = SocialMediaViewerItem(media: media, tapped: 1)
+        XCTAssertEqual(item?.pages.count, 3)
+        XCTAssertEqual(item?.start, 1)
+        XCTAssertEqual(item?.pages[1], .video(URL(string: media[1].url)!, loop: false))
+        XCTAssertEqual(item?.pages[2], .video(URL(string: media[2].url)!, loop: true))
+        XCTAssertEqual(item?.hasVideo, true)
+        XCTAssertNil(SocialMediaViewerItem(media: [SocialMedia(type: "video", url: "")], tapped: 0))
+    }
+
+    func testVideoHostIsNotAnXHost() {
+        XCTAssertFalse(SocialFormat.isXHost("video.twimg.com"))
+        XCTAssertFalse(SocialFormat.isXHost("pbs.twimg.com"))
+    }
+
+    func testThumbnailUrlDecodesFromSnakeCase() throws {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase
+        let m = try d.decode(SocialMedia.self, from: Data(#"{"type":"video","url":"https://v/a.mp4","thumbnail_url":"https://i/a.jpg"}"#.utf8))
+        XCTAssertEqual(m.thumbnailUrl, "https://i/a.jpg")
+        let n = try d.decode(SocialMedia.self, from: Data(#"{"type":"video","url":"https://v/a.mp4"}"#.utf8))
+        XCTAssertNil(n.thumbnailUrl)
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func bump() { lock.lock(); n += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return n }
 }

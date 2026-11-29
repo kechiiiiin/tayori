@@ -8,6 +8,7 @@ struct SocialTimelineView: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if store.isTranslatingIncoming && !store.posts.isEmpty && !store.isLoadingMore {
@@ -36,6 +37,7 @@ struct SocialTimelineView: View {
                             .onScrollVisibilityChange(threshold: 0.6) { visible in
                                 if visible { store.seen(post) }
                             }
+                        .id(post.id)
                         Divider()
                     }
                     if store.isLoadingMore {
@@ -50,6 +52,15 @@ struct SocialTimelineView: View {
                 .frame(maxWidth: .infinity)
             }
             .refreshable { await store.reload(userInitiated: true) }
+            #if DEBUG
+            // 撮影用: -tayoriSocialScrollVideo で動画の投稿まで送る
+            .task(id: store.posts.count) {
+                guard ProcessInfo.processInfo.arguments.contains("-tayoriSocialScrollVideo"),
+                      let p = store.posts.first(where: { $0.media.contains { $0.isVideo } }) else { return }
+                try? await Task.sleep(for: .milliseconds(400))
+                proxy.scrollTo(p.id, anchor: .top)
+            }
+            #endif
             .navigationTitle("X")
             .navigationBarTitleDisplayMode(.inline)
             .background(Color(uiColor: .systemBackground))
@@ -60,6 +71,7 @@ struct SocialTimelineView: View {
                 return .handled
             })
             .fullScreenCover(item: $viewer) { SocialMediaViewer(item: $0) }
+            }
         }
         // 言語データのダウンロードの確認はシステムがこの画面の上に出す（Translation の正規の流れ）
         .translationTask(store.translator.configuration) { session in
@@ -68,6 +80,11 @@ struct SocialTimelineView: View {
         .task {
             if !store.loadedOnce { await store.reload() }
             #if DEBUG
+            // 撮影用: -tayoriSocialPlayURL <mp4 の URL> でその動画を全画面ビューアで再生
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-tayoriSocialPlayURL"), i + 1 < args.count {
+                viewer = SocialMediaViewerItem(media: [SocialMedia(type: "video", url: args[i + 1])], tapped: 0)
+            }
             // 撮影用: -tayoriSocialViewer で画像 4 枚の投稿のビューアを開く
             if ProcessInfo.processInfo.arguments.contains("-tayoriSocialViewer"),
                let p = store.posts.first(where: { $0.media.count == 4 }) {

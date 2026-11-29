@@ -331,6 +331,8 @@ struct SocialMedia: Codable, Hashable, Sendable {
     /// "image" | "video" | "gif"
     let type: String
     let url: String
+    /// 動画の静止画（Worker が送れば）。無ければ端末で mp4 からコマを作る（SocialVideoThumbnails）
+    var thumbnailUrl: String? = nil
 
     var isVideo: Bool { type == "video" || type == "gif" }
 }

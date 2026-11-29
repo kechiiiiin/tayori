@@ -181,7 +181,7 @@ struct SocialAvatar: View {
 }
 
 /// 画像 1〜4 枚を角丸の格子に（5 枚目以降は出さない）。動画・GIF はサムネイルに再生印
-/// 画像を押すと onTap(位置)（アプリ内の全画面ビューア）。動画は再生印のまま押しても何もしない（X へ行かない）
+/// 画像・動画を押すと onTap(位置)（アプリ内の全画面ビューア・動画はそこで再生。X へは行かない）
 struct SocialMediaGrid: View {
     let media: [SocialMedia]
     var spacing: CGFloat = 2
@@ -219,22 +219,20 @@ struct SocialMediaGrid: View {
     @ViewBuilder
     private func tile(_ items: [SocialMedia], _ i: Int) -> some View {
         let m = items[i]
-        if m.isVideo {
-            tileBody(m)
-        } else {
-            tileBody(m)
-                .contentShape(Rectangle())
-                .onTapGesture { onTap(i) }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel("画像を大きく表示")
-                .accessibilityIdentifier("social-media-\(i)")
-        }
+        tileBody(m)
+            .contentShape(Rectangle())
+            .onTapGesture { onTap(i) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(m.isVideo ? "動画を再生" : "画像を大きく表示")
+            .accessibilityIdentifier("social-media-\(i)")
     }
 
     private func tileBody(_ m: SocialMedia) -> some View {
         Color(uiColor: .secondarySystemFill)
             .overlay {
-                if let u = URL(string: m.url) {
+                if m.isVideo {
+                    SocialVideoThumb(media: m)
+                } else if let u = URL(string: m.url) {
                     AsyncImage(url: u) { phase in
                         if let image = phase.image {
                             image.resizable().scaledToFill()
@@ -327,6 +325,30 @@ struct SocialMetrics: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+        }
+    }
+}
+
+/// 動画のサムネイル: thumbnailUrl があればそれ・無ければ mp4 から作ったコマ（作る間は暗い枠）。自動再生しない
+private struct SocialVideoThumb: View {
+    let media: SocialMedia
+    @State private var frame: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color(white: 0.12)
+            if let t = media.thumbnailUrl.flatMap(URL.init(string:)) {
+                AsyncImage(url: t) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() }
+                }
+            } else if let frame {
+                Image(uiImage: frame).resizable().scaledToFill()
+            }
+        }
+        .task(id: media.url) {
+            guard media.thumbnailUrl == nil, let u = URL(string: media.url) else { return }
+            frame = SocialVideoThumbnails.shared.cached(for: u)
+            if frame == nil { frame = await SocialVideoThumbnails.shared.image(for: u) }
         }
     }
 }

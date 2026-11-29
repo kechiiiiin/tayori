@@ -1,20 +1,33 @@
+import AVFoundation
+import AVKit
 import SwiftUI
 
-/// 押した画像を全画面で大きく見る（アプリ内・X へは行かない）。
-/// 左右スワイプで同じ投稿の他の画像・ピンチで拡大（ダブルタップで 2 倍／戻す）・下へ払うか × で閉じる。動画は含めない
+/// 押した画像・動画を全画面で大きく見る（アプリ内・X へは行かない）。
+/// 左右スワイプで同じ投稿の他の画像・動画・画像はピンチで拡大（ダブルタップで 2 倍／戻す）・下へ払うか × で閉じる。
+/// 動画は mp4 の直リンクを AVPlayer で再生（開いたら自動再生・音あり・ページを移ったら一時停止・閉じたら解放）
 struct SocialMediaViewerItem: Identifiable {
+    enum Page: Equatable {
+        case image(URL)
+        case video(URL, loop: Bool)
+    }
+
     let id = UUID()
-    let urls: [URL]
+    let pages: [Page]
     let start: Int
 
-    /// media と押した位置から（画像だけを並べ、押した画像の位置に合わせる）。画像が無ければ nil
+    /// media と押した位置から（画像・動画を並べる）。読めない URL が混ざるときは nil
     init?(media: [SocialMedia], tapped: Int) {
-        let images = media.prefix(4).enumerated().filter { !$0.element.isVideo }
-        let urls = images.compactMap { URL(string: $0.element.url) }
-        guard !urls.isEmpty, images.count == urls.count else { return nil }
-        self.urls = urls
-        self.start = images.firstIndex { $0.offset == tapped } ?? 0
+        let items = Array(media.prefix(4))
+        let pages: [Page] = items.compactMap { m in
+            guard let u = URL(string: m.url), u.scheme == "http" || u.scheme == "https" else { return nil }
+            return m.isVideo ? .video(u, loop: m.type == "gif") : .image(u)
+        }
+        guard !pages.isEmpty, pages.count == items.count else { return nil }
+        self.pages = pages
+        self.start = min(max(0, tapped), pages.count - 1)
     }
+
+    var hasVideo: Bool { pages.contains { if case .video = $0 { true } else { false } } }
 }
 
 struct SocialMediaViewer: View {
@@ -30,12 +43,19 @@ struct SocialMediaViewer: View {
                 .opacity(1 - min(0.6, abs(dragY) / 600))
                 .ignoresSafeArea()
             TabView(selection: $page) {
-                ForEach(item.urls.indices, id: \.self) { i in
-                    ZoomableImage(url: item.urls[i], zoomed: $zoomed)
-                        .tag(i)
+                ForEach(item.pages.indices, id: \.self) { i in
+                    Group {
+                        switch item.pages[i] {
+                        case .image(let url):
+                            ZoomableImage(url: url, zoomed: $zoomed)
+                        case .video(let url, let loop):
+                            SocialVideoPage(url: url, loop: loop, active: page == i)
+                        }
+                    }
+                    .tag(i)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: item.urls.count > 1 ? .automatic : .never))
+            .tabViewStyle(.page(indexDisplayMode: item.pages.count > 1 ? .automatic : .never))
             .scrollDisabled(zoomed)
             .offset(y: dragY)
             .simultaneousGesture(
@@ -64,9 +84,71 @@ struct SocialMediaViewer: View {
             .accessibilityLabel("閉じる")
             .accessibilityIdentifier("social-viewer-close")
         }
-        .onAppear { page = item.start }
+        .onAppear {
+            page = item.start
+            if item.hasVideo { SocialVideoAudio.prepare() }
+        }
         .onChange(of: page) { zoomed = false }
         .statusBarHidden()
+    }
+}
+
+/// 動画 1 ページ: 表示中（active）になったら AVPlayer を作って自動再生・離れたら一時停止・消えたら解放
+private struct SocialVideoPage: View {
+    let url: URL
+    let loop: Bool
+    let active: Bool
+    @State private var player: AVPlayer?
+    @State private var endObserver: NSObjectProtocol?
+
+    var body: some View {
+        ZStack {
+            if let player {
+                VideoPlayer(player: player)
+                    .accessibilityIdentifier("social-video-player")
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { if active { start() } }
+        .onChange(of: active) { _, now in
+            if now { start() } else { player?.pause() }
+        }
+        .onDisappear { release() }
+        .accessibilityLabel("動画")
+    }
+
+    private func start() {
+        if player == nil {
+            let p = AVPlayer(url: url)
+            player = p
+            if loop {
+                endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: p.currentItem, queue: .main) { _ in
+                    p.seek(to: .zero)
+                    p.play()
+                }
+            }
+        }
+        player?.play()
+    }
+
+    private func release() {
+        if let o = endObserver { NotificationCenter.default.removeObserver(o); endObserver = nil }
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
+        player = nil
+    }
+}
+
+/// 動画を開くときの音まわり。ポッドキャストが鳴っていれば一時停止（閉じても勝手に再開しない）、
+/// セッションは .playback。ポッドキャスト側は再生の都度 .spokenAudio に自分で戻す（PodcastStore.resume）
+enum SocialVideoAudio {
+    @MainActor static func prepare() {
+        if PodcastStore.shared.isPlaying { PodcastStore.shared.pause() }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback)
+        try? session.setActive(true)
     }
 }
 
