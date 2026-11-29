@@ -4,6 +4,7 @@
 #   make sim        シミュレータ向けにビルドだけ通す（Team ID 不要・アドホック署名）
 #   make test       キューの決まりのユニットテスト（TayoriTests・Worker 不要）
 #   make uitest     iPhone のシミュレータで UI テスト（Safari を左端スワイプで閉じて戻る・一覧の左右スワイプでカテゴリ）。先に ../worker で npm run dev と npm run seed
+#   make shots-x    X タブだけ撮る（デモ投稿・ライト／ダーク／原文・Worker 不要）
 #   make shots      iPhone と iPad のシミュレータで起動してスクリーンショット（先に ../worker で npm run dev と npm run seed）
 #                   ポッドキャスト（iphone-8〜14）は seed の実在の公開回を使う（アートワーク・音声はネットから）
 #   make archive    TestFlight 向けアーカイブ（Release・自動署名）。サービストークンをこの Mac のキーチェーンから埋め込む
@@ -34,7 +35,7 @@ ARCHIVE = build/Tayori.xcarchive
 KC_SERVICE ?= tayori-token
 SECRETS = Secrets.xcconfig
 
-.PHONY: generate sim test uitest shots shots-phone shots-pad icon clean archive upload export-testflight release require-team require-asc-key
+.PHONY: generate sim test uitest shots shots-phone shots-x shots-pad icon clean archive upload export-testflight release require-team require-asc-key
 
 generate:
 	xcodegen generate
@@ -89,7 +90,23 @@ shots-phone: sim
 	$(call shoot,$(PHONE_SIM),iphone-17-episode-detail,-tayoriPodcastDemo -tayoriPodcastTab new -tayoriPodcastEpisode '#42')
 	$(call shoot,$(PHONE_SIM),iphone-18-podcast-new-played,-tayoriPodcastDemo -tayoriPodcastTab new -tayoriPodcastPlayed '#41$(comma)435' -tayoriPodcastPosition 434=2000)
 	$(call shoot,$(PHONE_SIM),iphone-19-podcast-launch-queue,-tayoriPodcastDemo)
+	$(MAKE) shots-x-only
 	xcrun simctl terminate "$(PHONE_SIM)" $(BUNDLE)
+
+# X タブ（段階4）: サーバーなしのデモ投稿（-tayoriSocialDemo）。ライト・ダーク・原文表示。Worker 不要なので単独でも撮れる
+shots-x: sim
+	@xcrun simctl list devices | grep -q "$(PHONE_SIM) (" || xcrun simctl create "$(PHONE_SIM)" "$(PHONE_TYPE)" > /dev/null
+	@xcrun simctl boot "$(PHONE_SIM)" 2>/dev/null || true
+	xcrun simctl install "$(PHONE_SIM)" $(APP)
+	@mkdir -p $(SHOTS)
+	$(MAKE) shots-x-only
+	xcrun simctl terminate "$(PHONE_SIM)" $(BUNDLE)
+
+# アプリは Info.plist でライト固定なので、ダークは DEBUG の -tayoriSocialDark で確かめる
+shots-x-only:
+	$(call shoot,$(PHONE_SIM),iphone-20-x-timeline,-tayoriMainTab x -tayoriSocialDemo)
+	$(call shoot,$(PHONE_SIM),iphone-21-x-timeline-dark,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialDark)
+	$(call shoot,$(PHONE_SIM),iphone-22-x-original,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialOriginal)
 
 shots-pad: sim
 	@xcrun simctl list devices | grep -q "$(PAD_SIM) (" || xcrun simctl create "$(PAD_SIM)" "$(PAD_TYPE)" > /dev/null

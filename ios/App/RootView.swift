@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 下のタブバーで「ポッドキャスト」と「記事」を切り替える（段階3）。並びはポッドキャストが左で、起動したときもポッドキャスト（2026-11-24）。
+/// 下のタブバーで「ポッドキャスト」「記事」「X」を切り替える（段階3・X は段階4）。並びはポッドキャストが左で、起動したときもポッドキャスト（2026-11-24）。
 /// 記事のプッシュ通知をタップしたとき（記事をアプリ内 Safari で開くとき）は記事のタブへ切り替える。
 /// - 記事: iPhone（幅が狭い）は一覧ひとつ。iPad・Mac（幅が広い）は左にカテゴリとサイトのサイドバー（段階1・2 のまま）
 /// - ポッドキャスト: PodcastRootView。再生中の回はタブバーの上の小さなプレーヤーに出し、押すと全画面
@@ -16,7 +16,7 @@ struct RootView: View {
     @State private var showPlayer = false
 
     enum Route: Hashable { case sites, settings }
-    enum MainTab: Hashable { case articles, podcasts }
+    enum MainTab: Hashable { case articles, podcasts, x }
 
     var body: some View {
         Group {
@@ -29,6 +29,9 @@ struct RootView: View {
                     }
                     Tab("記事", systemImage: "newspaper", value: MainTab.articles) {
                         articles
+                    }
+                    Tab("X", systemImage: "bubble.left.and.bubble.right", value: MainTab.x) {
+                        SocialTimelineView()
                     }
                 }
                 .modifier(MiniPlayerAccessory(onOpen: { showPlayer = true }))
@@ -117,7 +120,8 @@ struct RootView: View {
 
     /// DEBUG のスクリーンショット用: 起動引数で画面の状態を作る
     ///   -tayoriTab unread|commented|all  -tayoriScreen sites  -tayoriDemo opened|comment|safari|listcomment  -tayoriSharePreview <URL>
-    ///   -tayoriMainTab podcasts|articles（下のタブ・既定はポッドキャスト）・-tayoriPlayer open（全画面プレーヤーを開く）
+    ///   -tayoriMainTab podcasts|articles|x（下のタブ・既定はポッドキャスト）
+    ///   -tayoriSocialDemo（X タブにサーバーなしのデモ投稿・SocialStore）・-tayoriSocialOriginal（デモで原文を表示）・-tayoriSocialDark（X をダークで）・-tayoriPlayer open（全画面プレーヤーを開く）
     private func applyDemo() async {
         #if DEBUG
         guard !demoApplied else { return }
@@ -129,6 +133,7 @@ struct RootView: View {
         }
         if value("-tayoriMainTab") == "podcasts" { mainTab = .podcasts }
         if value("-tayoriMainTab") == "articles" { mainTab = .articles }
+        if value("-tayoriMainTab") == "x" { mainTab = .x }
         // 起動直後は scenePhase の読み直しと重なるので、一覧が埋まるまで待つ（最大 5 秒）
         for _ in 0..<50 where model.items.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
         if value("-tayoriPlayer") == "open" {

@@ -230,6 +230,22 @@ final class TayoriAPI: @unchecked Sendable {
         }
     }
 
+    // MARK: - X・Instagram の投稿（段階4）
+
+    /// 新しい順。before に前のページの next を渡すと続き
+    func socialPosts(platform: String, before: String? = nil, limit: Int? = nil) async throws -> SocialPage {
+        var q = [URLQueryItem(name: "platform", value: platform)]
+        if let before { q.append(URLQueryItem(name: "before", value: before)) }
+        if let limit { q.append(URLQueryItem(name: "limit", value: String(limit))) }
+        return try await call("GET", "/api/social/posts", query: q)
+    }
+
+    /// 画面に出た投稿を既読に（social_posts.id・最大 200 件）。新しく既読になった数を返す
+    func markSocialRead(_ ids: [Int]) async throws -> Int {
+        let r: SocialReadResult = try await call("POST", "/api/social/posts/read", body: ["ids": ids])
+        return r.updated
+    }
+
     // MARK: - プッシュ通知の端末
 
     /// environment: "development"（開発署名）か "production"（TestFlight・App Store）。

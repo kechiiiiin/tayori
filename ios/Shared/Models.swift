@@ -324,3 +324,77 @@ enum Duration {
         return "\(max(m, 1))分"
     }
 }
+
+// MARK: - X・Instagram の投稿（段階4・ボットが Worker の social_posts へ送ったもの）
+
+struct SocialMedia: Codable, Hashable, Sendable {
+    /// "image" | "video" | "gif"
+    let type: String
+    let url: String
+
+    var isVideo: Bool { type == "video" || type == "gif" }
+}
+
+/// 引用元の投稿。ボットが送る JSON の形は決め切れないので、読めない項目は黙って nil にする
+struct SocialQuoted: Codable, Hashable, Sendable {
+    var postId: String?
+    var url: String?
+    var authorName: String?
+    var authorHandle: String?
+    var authorAvatarUrl: String?
+    var text: String?
+    var postedAt: String?
+    var media: [SocialMedia]?
+
+    init(postId: String? = nil, url: String? = nil, authorName: String? = nil, authorHandle: String? = nil,
+         authorAvatarUrl: String? = nil, text: String? = nil, postedAt: String? = nil, media: [SocialMedia]? = nil) {
+        self.postId = postId; self.url = url; self.authorName = authorName; self.authorHandle = authorHandle
+        self.authorAvatarUrl = authorAvatarUrl; self.text = text; self.postedAt = postedAt; self.media = media
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func s(_ k: CodingKeys) -> String? {
+            if let v = try? c.decodeIfPresent(String.self, forKey: k) { return v }
+            if let n = try? c.decodeIfPresent(Int.self, forKey: k) { return String(n) }
+            return nil
+        }
+        postId = s(.postId); url = s(.url); authorName = s(.authorName)
+        authorHandle = s(.authorHandle).map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 }
+        authorAvatarUrl = s(.authorAvatarUrl); text = s(.text); postedAt = s(.postedAt)
+        media = try? c.decodeIfPresent([SocialMedia].self, forKey: .media)
+    }
+}
+
+struct SocialPost: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let platform: String
+    let postId: String
+    let url: String
+    let authorName: String?
+    let authorHandle: String
+    let authorAvatarUrl: String?
+    let text: String
+    let media: [SocialMedia]
+    let postedAt: String
+    let likeCount: Int?
+    let repostCount: Int?
+    let replyCount: Int?
+    let viewCount: Int?
+    let quoted: SocialQuoted?
+    var readAt: String?
+
+    /// 訳を覚えるときの鍵（post_id ごと）
+    var translationKey: String { "\(platform):\(postId)" }
+    var link: URL? { URL(string: url) }
+    var displayName: String { authorName ?? authorHandle }
+}
+
+struct SocialPage: Codable, Sendable {
+    let posts: [SocialPost]
+    let next: String?
+}
+
+struct SocialReadResult: Codable, Sendable {
+    let updated: Int
+}
