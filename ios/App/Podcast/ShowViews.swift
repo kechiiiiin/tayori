@@ -18,7 +18,16 @@ struct ShowsView: View {
                     HStack(spacing: 12) {
                         ArtworkView(url: p.artworkURL, fallback: p.title, size: 52)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(p.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(p.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                if p.sendsToRururu {
+                                    Image(systemName: "pawprint.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(Theme.accent)
+                                        .accessibilityLabel("rururu に送る")
+                                        .accessibilityIdentifier("showPawprint")
+                                }
+                            }
                             Text(meta(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             if p.lastError != nil {
                                 Label("取得できません", systemImage: "exclamationmark.triangle.fill")
@@ -29,6 +38,12 @@ struct ShowsView: View {
                 }
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) { removing = p } label: { Label("外す", systemImage: "trash") }
+                }
+                // 聴き終えた回を rururu へ送るキューに積む（オン以降に聴き終えた回だけ・送るのはヘスティアがまとめて・記事のサイトと同じ）
+                .contextMenu {
+                    Toggle(isOn: Binding(get: { p.sendsToRururu }, set: { on in Task { await store.setRururuPaw(p, on) } })) {
+                        Label("rururu に送る", systemImage: "pawprint")
+                    }
                 }
             }
             if store.podcasts.isEmpty && !store.isLoading {
@@ -161,6 +176,7 @@ struct ShowDetailView: View {
             episodes = p.episodes
             next = p.next
             error = nil
+            PodcastStore.shared.absorb(p.episodes)
         } catch {
             self.error = error.localizedDescription
         }
@@ -175,6 +191,7 @@ struct ShowDetailView: View {
             let known = Set(episodes.map(\.id))
             episodes += p.episodes.filter { !known.contains($0.id) }
             next = p.next
+            PodcastStore.shared.absorb(p.episodes)
         } catch {
             self.error = error.localizedDescription
         }

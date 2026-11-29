@@ -60,6 +60,8 @@ struct FullPlayerView: View {
     @State private var store = PodcastStore.shared
     @State private var scrubbing: Double?
     @State private var showSpeed = false
+    /// コメントを書く回（聴いている途中の入口・段階3.5）
+    @State private var commentTarget: Episode?
 
     var body: some View {
         VStack(spacing: 18) {
@@ -75,7 +77,18 @@ struct FullPlayerView: View {
                         .background(Theme.chip, in: Capsule())
                 }
                 Spacer()
-                Color.clear.frame(width: 44, height: 44)
+                // コメント（聴いている途中に書く・直す）
+                if let ep = store.nowPlaying {
+                    Button { commentTarget = ep } label: {
+                        Image(systemName: store.comment(for: ep) == nil ? "text.bubble" : "text.bubble.fill")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(store.comment(for: ep) == nil ? "コメント" : "コメントを直す")
+                    .accessibilityIdentifier("playerComment")
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
+                }
             }
             .buttonStyle(.plain)
 
@@ -108,6 +121,20 @@ struct FullPlayerView: View {
                     }
                 }
                 .padding(.horizontal, 24)
+                if let c = store.comment(for: ep) {
+                    // 書いたコメント（記事・一覧と同じ控えめな灰色・2行まで）。押すと直せる
+                    Button { commentTarget = ep } label: {
+                        Label { Text(c) } icon: { Image(systemName: "text.bubble") }
+                            .labelStyle(CommentLabelStyle())
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 24)
+                    .accessibilityIdentifier("playerCommentText")
+                }
                 scrubber
                 controls
                 speedRow
@@ -121,6 +148,19 @@ struct FullPlayerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .background(Color(uiColor: .systemBackground))
+        .sheet(item: $commentTarget) { ep in
+            EpisodeCommentSheet(episode: ep)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(Color(uiColor: .systemBackground))
+        }
+        #if DEBUG
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-tayoriPlayerComment"), let ep = store.nowPlaying {
+                try? await Task.sleep(for: .milliseconds(600))
+                commentTarget = ep
+            }
+        }
+        #endif
     }
 
     /// 番組の画面へ: プレーヤーを閉じてから、ポッドキャストのタブでその番組を開く

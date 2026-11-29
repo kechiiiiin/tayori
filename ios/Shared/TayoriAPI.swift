@@ -199,6 +199,30 @@ final class TayoriAPI: @unchecked Sendable {
         return try await call("GET", path, query: q)
     }
 
+    /// 聴き終えたにする／戻す（段階3.5）
+    @discardableResult
+    func setEpisodeRead(_ id: Int, _ read: Bool) async throws -> Episode {
+        let r: EpisodeEnvelope = try await call(read ? "POST" : "DELETE", "/api/episodes/\(id)/read")
+        return r.episode
+    }
+
+    /// 回のコメントを書く・直す（空文字で消す）
+    func setEpisodeComment(_ id: Int, _ comment: String) async throws -> Episode {
+        let r: EpisodeEnvelope = try await call("PUT", "/api/episodes/\(id)/comment", body: ["comment": comment])
+        return r.episode
+    }
+
+    /// 番組の「rururu に送る」の切り替え（オン以降に聴き終えた回だけが積まれる）。番組も feeds の1行なので同じ口
+    func setPodcastRururuPaw(_ id: Int, _ on: Bool) async throws {
+        _ = try await raw("PATCH", "/api/feeds/\(id)", query: [], body: ["rururu_paw": on])
+    }
+
+    /// 1回（一覧と同じ形・聴き終えた時刻とコメントつき）
+    func episode(_ id: Int) async throws -> Episode {
+        let r: EpisodeEnvelope = try await call("GET", "/api/episodes/\(id)")
+        return r.episode
+    }
+
     /// 1回の説明（ショーノートの HTML）。無ければ nil
     func episodeNotes(_ id: Int) async throws -> String? {
         let r: EpisodeNotesEnvelope = try await call("GET", "/api/episodes/\(id)")

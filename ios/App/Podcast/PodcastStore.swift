@@ -4,7 +4,8 @@ import MediaPlayer
 import Observation
 import UIKit
 
-/// 端末の中に持つポッドキャストの状態（Worker と同期しない）。Application Support/podcast-state.json に保存する
+/// 端末の中に持つポッドキャストの状態。Application Support/podcast-state.json に保存する。
+/// キュー・位置・設定は端末だけ。聴き終えた（played）は段階3.5 から Worker の episodes.read_at と揃える（送れていない分は pendingReads）
 struct PodcastState: Codable, Equatable {
     var book: QueueBook = .initial()
     /// 続きから再開する位置（秒）。聴き終えたら消す
@@ -22,6 +23,14 @@ struct PodcastState: Codable, Equatable {
     var playingQueue: UUID?
     /// 聴き終えた回（id → 聴き終えた時刻）。最後まで再生した・残り30秒未満で次へ移った・手で「聴き終えた」にした回（2026-11-24 から）
     var played: [Int: Date] = [:]
+    /// Worker へまだ送れていない聴き終えた／戻した（id → true=聴き終えた・false=戻した）。オフラインのあいだ溜め、つながったら送る（段階3.5）
+    var pendingReads: [Int: Bool] = [:]
+    /// 端末にしかなかった聴き終えた印を Worker へ送る分として積んだか（段階3.5 の初回起動で1回だけ）
+    var readsMigrated = false
+    /// 聴き終えた直後のコメントのバーに出す回（✕・コメントの保存で消す。裏で聴き終えたら次に開いたときに出す）
+    var justFinished: Episode?
+    /// 分かっているコメント（id → 本文）。キューの回は保存した時点の Episode を持つので、一覧の行はこちらを先に見る
+    var comments: [Int: String] = [:]
 
     init() {}
 
@@ -38,6 +47,51 @@ struct PodcastState: Codable, Equatable {
         nowPlaying = try c.decodeIfPresent(Episode.self, forKey: .nowPlaying)
         playingQueue = try c.decodeIfPresent(UUID.self, forKey: .playingQueue)
         played = try c.decodeIfPresent([Int: Date].self, forKey: .played) ?? [:]
+        pendingReads = try c.decodeIfPresent([Int: Bool].self, forKey: .pendingReads) ?? [:]
+        readsMigrated = try c.decodeIfPresent(Bool.self, forKey: .readsMigrated) ?? false
+        justFinished = try c.decodeIfPresent(Episode.self, forKey: .justFinished)
+        comments = try c.decodeIfPresent([Int: String].self, forKey: .comments) ?? [:]
+    }
+
+    // MARK: 聴き終えたの同期（段階3.5・副作用なし・単体テストあり）
+
+    /// 端末で聴き終えたにする（送る分に積む）
+    mutating func setPlayed(_ id: Int, at date: Date = Date()) {
+        played[id] = date
+        pendingReads[id] = true
+    }
+
+    /// 端末で聴き終えたを戻す（送る分に積む）
+    mutating func setUnplayed(_ id: Int) {
+        played[id] = nil
+        pendingReads[id] = false
+    }
+
+    /// 初回だけ: 端末にしかない聴き終えた印を、全部 Worker へ送る分に積む（もう積んだ・送った回は触らない）
+    mutating func migrateLegacyReads() {
+        guard !readsMigrated else { return }
+        for id in played.keys where pendingReads[id] == nil { pendingReads[id] = true }
+        readsMigrated = true
+    }
+
+    /// 送れた: 送った向きと今の向きが同じなら外す（送るあいだに逆へ変えたら残して、次に送る）
+    mutating func sentRead(_ id: Int, _ read: Bool) {
+        if pendingReads[id] == read { pendingReads[id] = nil }
+    }
+
+    /// Worker から読んだ回で揃える。送れていない回は端末の方が新しいので触らない。
+    /// 聴き終えた（read_at あり）→ 印をつける・read_at なし → 印を外す（ほかの端末で戻した）。コメントも覚える
+    mutating func absorb(_ episodes: [Episode]) {
+        for e in episodes {
+            if pendingReads[e.id] == nil {
+                if let r = e.readAt {
+                    if played[e.id] == nil { played[e.id] = When.date(r) ?? Date() }
+                } else if played[e.id] != nil {
+                    played[e.id] = nil
+                }
+            }
+            if let c = e.comment { comments[e.id] = c } else { comments[e.id] = nil }
+        }
     }
 }
 
@@ -109,6 +163,8 @@ final class PodcastStore {
         }
         #endif
         state = Self.load()
+        // 段階3.5: 端末にしかない聴き終えた印を、Worker へ送る分として積む（初回だけ・送るのは refresh の頭）
+        if !state.readsMigrated { mutate { $0.migrateLegacyReads() } }
         downloaded = EpisodeDownloader.downloadedIds()
         player.automaticallyWaitsToMinimizeStalling = true
         setupDownloader()
@@ -264,6 +320,8 @@ final class PodcastStore {
         let beforeQueue = state.book.allEpisodes.map(\.id)
         let beforeNew = newEpisodes.map(\.id)
         var failed = false
+        // 端末で付けた聴き終えた・戻したを先に送る（あとで読む一覧で古い値に戻さないように）
+        await flushPendingReads()
         do {
             async let pods = api.podcasts()
             async let page = api.episodes(limit: EpisodePaging.pageSize)
@@ -271,6 +329,7 @@ final class PodcastStore {
             podcasts = p
             newEpisodes = n.episodes
             newNext = n.next
+            absorb(n.episodes)
             errorMessage = nil
             failed = !(await applyAutoAdd(p))
         } catch {
@@ -292,6 +351,7 @@ final class PodcastStore {
             let known = Set(newEpisodes.map(\.id))
             newEpisodes += p.episodes.filter { !known.contains($0.id) }
             newNext = p.next
+            absorb(p.episodes)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -318,6 +378,7 @@ final class PodcastStore {
                     while true {
                         let page = try await api.episodes(podcast: p.id, afterId: after, limit: 100)
                         fresh += page.episodes
+                        absorb(page.episodes)
                         guard let n = page.next, let nid = Int(n) else { break }
                         after = nid
                     }
@@ -449,11 +510,15 @@ final class PodcastStore {
         mutate {
             $0.nowPlaying = episode
             $0.playingQueue = q
-            // 聴き終えた回をもう一度聴く: 「途中」に戻る（頭から）
-            if $0.played.removeValue(forKey: episode.id) != nil { $0.positions[episode.id] = nil }
+            // 聴き終えた回をもう一度聴く: 「途中」に戻る（頭から）。Worker の既読も外す（聴き終えたらまた入る）
+            if $0.played[episode.id] != nil {
+                $0.setUnplayed(episode.id)
+                $0.positions[episode.id] = nil
+            }
         }
         load(episode, autoplay: true)
         Task { await reconcileDownloads() }
+        Task { await flushPendingReads() }
     }
 
     /// 今の item を作り直すべきか: 無い・失敗した・（ローカルがあるのにリモートのままで再生中でない）
@@ -591,7 +656,8 @@ final class PodcastStore {
         mutate { s in
             next = s.book.finish(ep.id, playingFrom: s.playingQueue)
             s.positions[ep.id] = nil
-            s.played[ep.id] = Date()
+            s.setPlayed(ep.id)
+            s.justFinished = ep
             s.nowPlaying = nil
             s.playingQueue = nil
         }
@@ -611,6 +677,7 @@ final class PodcastStore {
             updateNowPlayingInfo()
         }
         Task { await reconcileDownloads() }
+        Task { await flushPendingReads() }
     }
 
     /// プレーヤーを閉じる（再生中の回を外す。キューには残る）
@@ -650,18 +717,108 @@ final class PodcastStore {
         mutate { s in
             s.book.remove(episode.id)
             s.positions[episode.id] = nil
-            s.played[episode.id] = Date()
+            s.setPlayed(episode.id)
+            s.justFinished = episode
         }
         EpisodeDownloader.deleteFile(for: episode.id)
         downloaded.remove(episode.id)
         Task { await reconcileDownloads() }
+        Task { await flushPendingReads() }
     }
 
-    /// 未再生に戻す（位置も消す）
+    /// 未再生に戻す（位置も消す・Worker の既読も外す）
     func markUnplayed(_ episodeId: Int) {
         mutate { s in
-            s.played[episodeId] = nil
+            s.setUnplayed(episodeId)
             s.positions[episodeId] = nil
+            if s.justFinished?.id == episodeId { s.justFinished = nil }
+        }
+        Task { await flushPendingReads() }
+    }
+
+    // MARK: - 聴き終えたを Worker へ送る（段階3.5）
+
+    private var isFlushing = false
+    private var flushAgain = false
+
+    /// まだ送れていない聴き終えた／戻したを送る。通信できなければ残して次の機会に（refresh・次の操作）。
+    /// 無い回（404）は捨てる。走っているあいだに呼ばれたら、終わってからもう一巡
+    func flushPendingReads() async {
+        guard api.isConfigured else { return }
+        if isFlushing { flushAgain = true; return }
+        isFlushing = true
+        defer { isFlushing = false }
+        repeat {
+            flushAgain = false
+            for (id, read) in state.pendingReads.sorted(by: { $0.key < $1.key }) {
+                do {
+                    let e = try await api.setEpisodeRead(id, read)
+                    mutate {
+                        $0.sentRead(id, read)
+                        $0.absorb([e])
+                    }
+                } catch APIError.http(404, _) {
+                    mutate { $0.sentRead(id, read) }
+                } catch {
+                    downloadLog.info("flush reads stopped: \(error.localizedDescription, privacy: .public)")
+                    return // オフラインなど: 残りも次に
+                }
+            }
+        } while flushAgain && !state.pendingReads.isEmpty
+    }
+
+    /// Worker から読んだ回で聴き終えた・コメントを揃える（一覧・番組の画面・詳細から呼ぶ）
+    func absorb(_ episodes: [Episode]) {
+        guard !episodes.isEmpty else { return }
+        let before = (state.played, state.comments)
+        state.absorb(episodes)
+        for e in episodes {
+            if e.comment == nil { clearedComments.insert(e.id) } else { clearedComments.remove(e.id) }
+        }
+        if (state.played, state.comments) != before { save() }
+    }
+
+    // MARK: - コメント（段階3.5）
+
+    /// Worker で「コメントなし」と分かった回（覚えておかないと、キューに残る古い Episode のコメントが出てしまう・保存しない）
+    private var clearedComments: Set<Int> = []
+
+    /// 行・プレーヤーに出すコメント（覚えているものを先に・無ければ Episode に載っていたもの）
+    func comment(for episode: Episode) -> String? {
+        if clearedComments.contains(episode.id) { return nil }
+        return state.comments[episode.id] ?? episode.comment
+    }
+
+    /// コメントを保存する（空で消す）。失敗したら false（commentError に理由）
+    var commentError: String?
+
+    func saveComment(_ episode: Episode, text: String) async -> Bool {
+        do {
+            let e = try await api.setEpisodeComment(episode.id, text)
+            mutate { s in
+                if let c = e.comment { s.comments[e.id] = c } else { s.comments[e.id] = nil }
+                if s.justFinished?.id == e.id { s.justFinished = nil }
+            }
+            if e.comment == nil { clearedComments.insert(e.id) } else { clearedComments.remove(e.id) }
+            commentError = nil
+            return true
+        } catch {
+            commentError = error.localizedDescription
+            return false
+        }
+    }
+
+    /// 聴き終えた直後のバーを閉じる
+    func dismissJustFinished() { mutate { $0.justFinished = nil } }
+
+    // MARK: - 番組の「rururu に送る」（段階3.5）
+
+    func setRururuPaw(_ podcast: Podcast, _ on: Bool) async {
+        do {
+            try await api.setPodcastRururuPaw(podcast.id, on)
+            podcasts = try await api.podcasts()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

@@ -354,8 +354,8 @@ struct ItemRow: View {
     }
 }
 
-/// コメント行: 吹き出しアイコン＋灰色の文字（2行まで）。アイコンは1行目の上端に揃える
-private struct CommentLabelStyle: LabelStyle {
+/// コメント行: 吹き出しアイコン＋灰色の文字（2行まで）。アイコンは1行目の上端に揃える（エピソードの行でも使う）
+struct CommentLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             configuration.icon.imageScale(.small)

@@ -14,6 +14,8 @@ struct PodcastRootView: View {
     @State private var nameEditor: QueueNameEditor?
     @State private var deletingQueue: PodcastQueue?
     @State private var showAdd = false
+    /// コメントを書く回（聴き終えた直後のバーから・段階3.5）
+    @State private var commentTarget: Episode?
     @State private var router = PodcastRouter.shared
     @State private var demoApplied = false
     /// 一覧の左右スワイプでの切り替え（記事のカテゴリと同じ手触り）。いまのタブの中身の横のずれ
@@ -39,6 +41,14 @@ struct PodcastRootView: View {
                 Divider()
                 content
             }
+            // 聴き終えた直後のコメントのバー（裏で聴き終えた回も、次に開いたときにここへ出る）
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let ep = store.state.justFinished {
+                    JustFinishedBar(episode: ep) { commentTarget = ep }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: store.state.justFinished?.id)
             .navigationTitle("ポッドキャスト")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -79,6 +89,11 @@ struct PodcastRootView: View {
         }
         .sheet(isPresented: $showAdd) {
             NavigationStack { AddPodcastView() }
+                .presentationBackground(Color(uiColor: .systemBackground))
+        }
+        .sheet(item: $commentTarget) { ep in
+            EpisodeCommentSheet(episode: ep)
+                .presentationDetents([.medium, .large])
                 .presentationBackground(Color(uiColor: .systemBackground))
         }
         .confirmationDialog(
@@ -259,6 +274,7 @@ struct PodcastRootView: View {
     ///   -tayoriPodcastDemo（seed の回でキューを作る）・-tayoriPodcastPlay（最初のキューの先頭を再生）・-tayoriPodcastTab new|shows|sub・-tayoriPodcastShow <番組名>・-tayoriPodcastAdd <検索語>
     ///   -tayoriPodcastEpisode <題名の一部>（新着からその回の詳細ページを開く）・-tayoriPodcastPlayed <題名の一部>（その回を聴き終えたにする・カンマ区切りで複数）
     ///   -tayoriPodcastPosition <題名の一部>=<秒>（途中まで聴いたことにする）
+    ///   -tayoriPodcastFinishedComment（聴き終えた直後のバーからコメントのシートを開く・-tayoriPodcastPlayed と一緒に）
     private func applyDemo() {
         #if DEBUG
         guard !demoApplied else { return }
@@ -293,6 +309,7 @@ struct PodcastRootView: View {
             router.path.append(.episode(e))
         }
         if value("-tayoriPodcastAdd") != nil || value("-tayoriPodcastAddURL") != nil { showAdd = true }
+        if args.contains("-tayoriPodcastFinishedComment"), let ep = store.state.justFinished { commentTarget = ep }
         #endif
     }
 }
@@ -383,7 +400,7 @@ struct NewEpisodesView: View {
 
 // MARK: - 1回の行
 
-/// 1回: アートワーク／題名（2行）／番組 · 日付 · 長さ（途中なら残り・聴き終えたら印と薄い文字）／ダウンロードとキューの印。
+/// 1回: アートワーク／題名（2行）／番組 · 日付 · 長さ（途中なら残り・聴き終えたら印と薄い文字）／ダウンロードとキューの印／コメント（灰色2行）。
 /// タップで詳細ページ（再生はしない）・アートワークのタップで番組の画面・右の ＋ でキューの先頭／末尾へ（長押しでも同じメニュー）。
 /// キューの中の行は右端に並べ替えの取っ手が来るので ＋ を出さない（キューの操作は長押しか詳細ページ）
 struct EpisodeRow: View {
@@ -424,6 +441,20 @@ struct EpisodeRow: View {
                         .tint(Theme.accent)
                         .frame(maxWidth: 120)
                         .accessibilityLabel("途中まで聴いた")
+                }
+                // コメント（段階3.5）: 記事の行と同じ控えめな灰色・2行まで
+                if let c = store.comment(for: episode) {
+                    Label {
+                        Text(c)
+                    } icon: {
+                        Image(systemName: "text.bubble")
+                    }
+                    .labelStyle(CommentLabelStyle())
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .padding(.top, 1)
+                    .accessibilityIdentifier("episodeRowComment")
                 }
             }
             Spacer(minLength: 0)

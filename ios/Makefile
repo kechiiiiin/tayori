@@ -97,6 +97,11 @@ shots-phone: sim
 	$(call shoot,$(PHONE_SIM),iphone-17-episode-detail,-tayoriPodcastDemo -tayoriPodcastTab new -tayoriPodcastEpisode '#42')
 	$(call shoot,$(PHONE_SIM),iphone-18-podcast-new-played,-tayoriPodcastDemo -tayoriPodcastTab new -tayoriPodcastPlayed '#41$(comma)435' -tayoriPodcastPosition 434=2000)
 	$(call shoot,$(PHONE_SIM),iphone-19-podcast-launch-queue,-tayoriPodcastDemo)
+	$(call shoot,$(PHONE_SIM),iphone-27-podcast-finished-bar,-tayoriPodcastDemo -tayoriPodcastTab new -tayoriPodcastPlayed '#40')
+	$(call shoot,$(PHONE_SIM),iphone-28-podcast-finished-comment,-tayoriPodcastDemo -tayoriPodcastTab new -tayoriPodcastPlayed '#40' -tayoriPodcastFinishedComment)
+	$(call shoot,$(PHONE_SIM),iphone-29-podcast-player-comment-button,-tayoriPodcastDemo -tayoriPodcastPlay -tayoriPlayer open)
+	$(call shoot,$(PHONE_SIM),iphone-30-podcast-player-comment-sheet,-tayoriPodcastDemo -tayoriPodcastPlay -tayoriPlayer open -tayoriPlayerComment)
+	$(call shoot,$(PHONE_SIM),iphone-31-podcast-shows-pawprint,-tayoriPodcastDemo -tayoriPodcastTab shows)
 	$(MAKE) shots-x-only
 	xcrun simctl terminate "$(PHONE_SIM)" $(BUNDLE)
 

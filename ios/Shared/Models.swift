@@ -217,8 +217,11 @@ struct Podcast: Codable, Identifiable, Hashable, Sendable {
     /// いちばん大きいエピソードの id（「まだ見ていない回」の目印）
     let latestEpisodeId: Int?
     let latestAt: String?
+    /// 聴き終えた回を rururu へ送るキューに積むか（段階3.5・番組の長押し「rururu に送る」）。古い Worker では nil
+    let rururuPaw: Bool?
 
     var artworkURL: URL? { imageUrl.flatMap(URL.init(string:)) }
+    var sendsToRururu: Bool { rururuPaw ?? false }
 }
 
 struct PodcastList: Codable, Sendable {
@@ -248,6 +251,11 @@ struct Episode: Codable, Identifiable, Hashable, Sendable {
     let enclosureUrl: String
     let enclosureType: String?
     let durationSec: Int?
+    /// 聴き終えた時刻（段階3.5・Worker の episodes.read_at）。古い Worker・端末に残っている古い保存では nil
+    var readAt: String? = nil
+    /// 自分だけのメモ（段階3.5）。一覧の行に出すときは PodcastStore.comment(for:) で引く（書いた直後の値を反映するため）
+    var comment: String? = nil
+    var commentUpdatedAt: String? = nil
 
     var audioURL: URL? { URL(string: enclosureUrl) }
     var artworkURL: URL? { feedImageUrl.flatMap(URL.init(string:)) }
@@ -271,6 +279,10 @@ struct EpisodeNotes: Codable, Sendable {
 
 struct EpisodeNotesEnvelope: Codable, Sendable {
     let episode: EpisodeNotes
+}
+
+struct EpisodeEnvelope: Codable, Sendable {
+    let episode: Episode
 }
 
 struct EpisodePage: Codable, Sendable {
