@@ -240,6 +240,44 @@ test("MCP: GET・DELETE /api/mcp は 405", async () => {
   }
 });
 
+// ---------------- 既読の口（iOS の X タブが画面に出たカードを送る） ----------------
+
+test("POST /api/social/posts/read: 指定の行の read_at を now に・既読済みは触らない・{updated}", async () => {
+  const s = setup({ now: "2026-11-29T03:00:00Z" });
+  await s.call("POST", "/api/social/posts", [post(1), post(2), post(3)]);
+  const ids = (s.raw.prepare("SELECT id FROM social_posts ORDER BY id").all() as { id: number }[]).map((r) => r.id);
+  s.raw.prepare("UPDATE social_posts SET read_at = '2026-11-01T00:00:00.000Z' WHERE id = ?").run(ids[2]);
+  let r = await s.call("POST", "/api/social/posts/read", { ids: [ids[0], ids[0], ids[2], 99999] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { updated: 1 });
+  const at = (id: number) => (s.raw.prepare("SELECT read_at FROM social_posts WHERE id = ?").get(id) as { read_at: string | null }).read_at;
+  assert.equal(at(ids[0]), "2026-11-29T03:00:00.000Z");
+  assert.equal(at(ids[1]), null);
+  assert.equal(at(ids[2]), "2026-11-01T00:00:00.000Z"); // 既読済みは動かさない
+  r = await s.call("POST", "/api/social/posts/read", { ids: [ids[0]] });
+  assert.deepEqual(r.json, { updated: 0 });
+  r = await s.call("POST", "/api/social/posts/read", { ids: [] });
+  assert.deepEqual(r.json, { updated: 0 });
+  const list = (await s.call("GET", "/api/social/posts?platform=x")).json;
+  assert.equal(list.posts.find((p: any) => p.id === ids[0]).read_at, "2026-11-29T03:00:00.000Z");
+});
+
+test("POST /api/social/posts/read: 不正な本文は 400・201件以上は too_many_ids・Access の内側", async () => {
+  const s = setup();
+  for (const b of [[1, 2], { ids: "1" }, { ids: [1, "2"] }, { ids: [0] }, { ids: [1.5] }, {}]) {
+    const r = await s.call("POST", "/api/social/posts/read", b);
+    assert.equal(r.status, 400, JSON.stringify(b));
+    assert.equal(r.json.error, "bad_ids");
+  }
+  const many = Array.from({ length: 201 }, (_, i) => i + 1);
+  const r = await s.call("POST", "/api/social/posts/read", { ids: many });
+  assert.equal(r.status, 400);
+  assert.deepEqual(r.json, { error: "too_many_ids", max: 200 });
+  assert.equal((await s.call("POST", "/api/social/posts/read", { ids: many.slice(0, 200) })).status, 200);
+  assert.equal((await s.call("POST", "/api/social/posts/read", { ids: [1] }, null)).status, 401);
+  assert.equal((await s.call("POST", "/api/social/posts/read", { ids: [1] }, "other.jwt")).status, 403);
+});
+
 // ---------------- 3. Access のヘッダが無いと 401（MCP も） ----------------
 
 test("トークンが無ければ投稿の口も MCP も 401・書き込まない／許可外は 403", async () => {

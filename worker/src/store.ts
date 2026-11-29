@@ -839,3 +839,17 @@ export async function listKnownPostIds(
     .all<{ post_id: string }>();
   return { platform, since: from, post_ids: results.map((r) => r.post_id) };
 }
+
+/** 既読の印を一度に付けられる投稿の上限 */
+export const MAX_SOCIAL_READ_IDS = 200;
+
+/** 投稿（social_posts.id）を既読にする。既読済みは触らない（read_at を動かさない）。新しく既読にした数を返す */
+export async function markSocialPostsRead(db: D1Database, ids: number[], now: Date): Promise<number> {
+  const uniq = [...new Set(ids)];
+  if (uniq.length === 0) return 0;
+  const r = await db
+    .prepare(`UPDATE social_posts SET read_at = ? WHERE read_at IS NULL AND id IN (${uniq.map(() => "?").join(", ")})`)
+    .bind(now.toISOString(), ...uniq)
+    .run();
+  return r.meta?.changes ?? 0;
+}

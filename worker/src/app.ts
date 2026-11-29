@@ -18,6 +18,8 @@ import {
   listKnownPostIds,
   listSocialPosts,
   MAX_SOCIAL_POSTS,
+  MAX_SOCIAL_READ_IDS,
+  markSocialPostsRead,
   normalizeIsoTime,
   deleteCategory,
   deleteFeed,
@@ -383,6 +385,20 @@ export function createApp(deps: AppDeps = defaultDeps) {
     const limit = lq ? parseId(lq) : undefined;
     if (limit === null) return err(c, 400, "bad_limit");
     return c.json(await listSocialPosts(c.env.DB, { platform: pq ? (pq as "x" | "instagram") : undefined, before, limit }));
+  });
+
+  /** 画面に出た投稿を既読にする: { ids: [social_posts.id]（最大 MAX_SOCIAL_READ_IDS）} → { updated }（既読済みは数えない・触らない） */
+  app.post("/api/social/posts/read", async (c) => {
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return err(c, 400, "bad_ids");
+    }
+    const ids = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>).ids : undefined;
+    if (!Array.isArray(ids) || !ids.every((v) => typeof v === "number" && Number.isSafeInteger(v) && v > 0)) return err(c, 400, "bad_ids");
+    if (ids.length > MAX_SOCIAL_READ_IDS) return err(c, 400, "too_many_ids", { max: MAX_SOCIAL_READ_IDS });
+    return c.json({ updated: await markSocialPostsRead(c.env.DB, ids as number[], deps.now()) });
   });
 
   /** ボットの重複よけ: platform（必須）・since=<ISO 8601>（省略で直近7日）→ { platform, since, post_ids } */
