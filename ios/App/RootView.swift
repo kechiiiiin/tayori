@@ -121,7 +121,7 @@ struct RootView: View {
     /// DEBUG のスクリーンショット用: 起動引数で画面の状態を作る
     ///   -tayoriTab unread|commented|all  -tayoriScreen sites  -tayoriDemo opened|comment|safari|listcomment  -tayoriSharePreview <URL>
     ///   -tayoriMainTab podcasts|articles|x（下のタブ・既定はポッドキャスト）
-    ///   -tayoriSocialDemo（X タブにサーバーなしのデモ投稿・SocialStore）・-tayoriSocialOriginal（デモで原文を表示）・-tayoriSocialDark（X をダークで）・-tayoriPlayer open（全画面プレーヤーを開く）
+    ///   -tayoriSocialDemo（X タブにサーバーなしのデモ投稿・SocialStore）・-tayoriSocialOriginal（デモで原文を表示）・-tayoriSocialSlowTranslate（デモの英1・中3の訳に30秒）・-tayoriSocialDemoRefresh（デモで更新を1回走らせる）・-tayoriSocialViewer（画像ビューアを開く）・-tayoriSocialDark（X をダークで）・-tayoriPlayer open（全画面プレーヤーを開く）
     private func applyDemo() async {
         #if DEBUG
         guard !demoApplied else { return }

@@ -4,7 +4,7 @@
 #   make sim        シミュレータ向けにビルドだけ通す（Team ID 不要・アドホック署名）
 #   make test       キューの決まりのユニットテスト（TayoriTests・Worker 不要）
 #   make uitest     iPhone のシミュレータで UI テスト（Safari を左端スワイプで閉じて戻る・一覧の左右スワイプでカテゴリ）。先に ../worker で npm run dev と npm run seed
-#   make shots-x    X タブだけ撮る（デモ投稿・ライト／ダーク／原文・Worker 不要）
+#   make shots-x    X タブだけ撮る（デモ投稿・ライト／ダーク／原文・訳待ち・画像ビューア・Worker 不要）
 #   make shots      iPhone と iPad のシミュレータで起動してスクリーンショット（先に ../worker で npm run dev と npm run seed）
 #                   ポッドキャスト（iphone-8〜14）は seed の実在の公開回を使う（アートワーク・音声はネットから）
 #   make archive    TestFlight 向けアーカイブ（Release・自動署名）。サービストークンをこの Mac のキーチェーンから埋め込む
@@ -68,6 +68,13 @@ define shoot
 	xcrun simctl io "$(1)" screenshot $(SHOTS)/$(2).png
 endef
 
+# 待ち秒数つき: $(4)=起動から撮るまでの秒
+define shoot_after
+	xcrun simctl launch --terminate-running-process "$(1)" $(BUNDLE) -tayoriBaseURL $(LOCAL) -tayoriPodcastReset $(3)
+	@sleep $(4)
+	xcrun simctl io "$(1)" screenshot $(SHOTS)/$(2).png
+endef
+
 shots-phone: sim
 	@xcrun simctl list devices | grep -q "$(PHONE_SIM) (" || xcrun simctl create "$(PHONE_SIM)" "$(PHONE_TYPE)" > /dev/null
 	@xcrun simctl boot "$(PHONE_SIM)" 2>/dev/null || true
@@ -107,6 +114,11 @@ shots-x-only:
 	$(call shoot,$(PHONE_SIM),iphone-20-x-timeline,-tayoriMainTab x -tayoriSocialDemo)
 	$(call shoot,$(PHONE_SIM),iphone-21-x-timeline-dark,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialDark)
 	$(call shoot,$(PHONE_SIM),iphone-22-x-original,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialOriginal)
+	# 訳に時間がかかるとき（-tayoriSocialSlowTranslate・デモの英語1件に30秒）: 更新中は今の一覧の上に「翻訳中…」→ 8 秒で打ち切って入ったカードは本文が「翻訳中…」
+	$(call shoot_after,$(PHONE_SIM),iphone-23-x-refresh-translating,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialSlowTranslate -tayoriSocialDemoRefresh,5)
+	$(call shoot_after,$(PHONE_SIM),iphone-24-x-card-translating,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialSlowTranslate -tayoriSocialDemoRefresh,16)
+	# 画像を押したときのアプリ内ビューア（X へは行かない）
+	$(call shoot,$(PHONE_SIM),iphone-25-x-media-viewer,-tayoriMainTab x -tayoriSocialDemo -tayoriSocialViewer)
 
 shots-pad: sim
 	@xcrun simctl list devices | grep -q "$(PAD_SIM) (" || xcrun simctl create "$(PAD_SIM)" "$(PAD_TYPE)" > /dev/null

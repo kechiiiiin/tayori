@@ -4,11 +4,19 @@ import Translation
 /// 下のタブ「X」: Grok Bot が送った X の投稿のタイムライン（新しい順）
 struct SocialTimelineView: View {
     @State private var store = SocialStore.shared
+    @State private var viewer: SocialMediaViewerItem?
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if store.isTranslatingIncoming && !store.posts.isEmpty && !store.isLoadingMore {
+                        // 下へ引いて更新: 新しい投稿を訳している間は今の一覧のまま、上に小さく
+                        TranslatingLabel()
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityIdentifier("social-translating-incoming")
+                    }
                     if let e = store.error, !store.posts.isEmpty {
                         Text("更新できませんでした（\(e)）")
                             .font(.footnote)
@@ -18,7 +26,9 @@ struct SocialTimelineView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     ForEach(store.posts) { post in
-                        SocialPostCard(post: post, translator: store.translator)
+                        SocialPostCard(post: post, translator: store.translator) { media, i in
+                            viewer = SocialMediaViewerItem(media: media, tapped: i)
+                        }
                             .onAppear {
                                 store.translator.request(post)
                                 Task { await store.loadMoreIfNeeded(after: post) }
@@ -39,10 +49,17 @@ struct SocialTimelineView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
-            .refreshable { await store.reload() }
+            .refreshable { await store.reload(userInitiated: true) }
             .navigationTitle("X")
             .navigationBarTitleDisplayMode(.inline)
             .background(Color(uiColor: .systemBackground))
+            // 本文のリンクはアプリ内 Safari で（Safari アプリにも X にも出さない。x.com 等は linkified でリンクにしていない）
+            .environment(\.openURL, OpenURLAction { url in
+                if SocialFormat.isXHost(url.host) { return .discarded }
+                SafariPresenter.present(url: url) {}
+                return .handled
+            })
+            .fullScreenCover(item: $viewer) { SocialMediaViewer(item: $0) }
         }
         // 言語データのダウンロードの確認はシステムがこの画面の上に出す（Translation の正規の流れ）
         .translationTask(store.translator.configuration) { session in
@@ -50,6 +67,13 @@ struct SocialTimelineView: View {
         }
         .task {
             if !store.loadedOnce { await store.reload() }
+            #if DEBUG
+            // 撮影用: -tayoriSocialViewer で画像 4 枚の投稿のビューアを開く
+            if ProcessInfo.processInfo.arguments.contains("-tayoriSocialViewer"),
+               let p = store.posts.first(where: { $0.media.count == 4 }) {
+                viewer = SocialMediaViewerItem(media: p.media, tapped: 0)
+            }
+            #endif
         }
         .task { await store.runReadLoop() }
         .preferredColorScheme(Self.debugScheme)
@@ -67,7 +91,9 @@ struct SocialTimelineView: View {
 
     @ViewBuilder
     private var placeholder: some View {
-        if !store.loadedOnce || (store.isLoading && store.error == nil) {
+        if store.isTranslatingIncoming {
+            TranslatingLabel()
+        } else if !store.loadedOnce || (store.isLoading && store.error == nil) {
             ProgressView()
         } else if let e = store.error {
             ContentUnavailableView {
@@ -80,6 +106,18 @@ struct SocialTimelineView: View {
         } else {
             ContentUnavailableView("まだ投稿がありません", systemImage: "bubble.left.and.bubble.right",
                                    description: Text("Grok Bot が送った X の投稿がここに並びます。下へ引いて更新できます。"))
+        }
+    }
+}
+
+/// 「翻訳中…」（くるくる＋文字）
+private struct TranslatingLabel: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+            Text("翻訳中…")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 }

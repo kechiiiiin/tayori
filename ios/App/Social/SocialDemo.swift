@@ -2,7 +2,8 @@
 import Foundation
 
 /// 起動引数 -tayoriSocialDemo の投稿（サーバーなし）。英語・日本語・中国語・画像4枚・引用・数の多い投稿。
-/// 訳はシミュレータで Translation が動かないことがあるので差し込む（デモのときだけ・本番の経路では使わない）
+/// 訳はシミュレータで Translation が動かないことがあるので訳し手（engine）を差し替える（デモのときだけ・本番の経路では使わない）。
+/// 取得 → 訳す → 一覧へ の流れは本番と同じ
 enum SocialDemo {
     private static func ago(_ sec: Double) -> String {
         ISO8601DateFormatter().string(from: Date().addingTimeInterval(-sec))
@@ -47,6 +48,25 @@ enum SocialDemo {
               sec: 3 * 86400, media: [SocialMedia(type: "image", url: img("hike1", 600, 800)), SocialMedia(type: "image", url: img("hike2", 600, 800))],
               like: 45_000),
         ]
+    }
+
+    /// デモの訳し手（Translation を使わず translations を返す）。訳の無い投稿は「言語データがありません」で原文に。
+    /// slow（-tayoriSocialSlowTranslate）: いちばん新しい英語（1）の訳に 30 秒かける。-tayoriSocialDemoRefresh と合わせると
+    /// 「下へ引いて更新」の訳待ち（一覧の上に「翻訳中…」）→ 8 秒で打ち切って一覧に入ったカードの「翻訳中…」の順に見える。
+    /// 8 秒の待ちを超えて一覧に入ったカードの「翻訳中…」と、更新中の「翻訳中…」を撮るため（本番の経路では使わない）
+    static func engine(slow: Bool) -> SocialTranslator.Engine {
+        let all = posts()
+        var byText: [String: String] = [:]
+        for p in all { if let t = translations[p.postId] { byText[p.text] = t } }
+        let slowTexts = Set(all.filter { $0.postId == "186400000000000001" }.map(\.text))
+        return { _, texts in
+            if slow, texts.contains(where: slowTexts.contains) { try? await Task.sleep(for: .seconds(30)) }
+            else { try? await Task.sleep(for: .milliseconds(300)) }
+            return try texts.map { t in
+                guard let r = byText[t] else { throw SocialTranslator.ItemFailure(reason: "言語データがありません") }
+                return r
+            }
+        }
     }
 
     /// post_id → 訳（デモの差し込み）（7 だけ入れず、訳せないときの表示を見せる）

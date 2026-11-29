@@ -148,4 +148,208 @@ final class SocialTests: XCTestCase {
         XCTAssertEqual(q.text, "引用元")
         XCTAssertNil(q.media)
     }
+
+    // MARK: - リンク（X へは行かない）
+
+    func testLinkifiedSkipsXHosts() {
+        let text = "元 https://x.com/a/status/1 と https://mobile.twitter.com/b と https://t.co/abc と https://simonwillison.net/x.com と https://notx.com/ を見て"
+        let a = SocialFormat.linkified(text)
+        let links = a.runs.compactMap { $0.link?.absoluteString }
+        XCTAssertEqual(links, ["https://simonwillison.net/x.com", "https://notx.com/"])
+        XCTAssertEqual(String(a.characters), text, "リンクにしない URL も文字はそのまま")
+        XCTAssertTrue(SocialFormat.isXHost("X.com"))
+        XCTAssertTrue(SocialFormat.isXHost("www.twitter.com"))
+        XCTAssertTrue(SocialFormat.isXHost("t.co"))
+        XCTAssertFalse(SocialFormat.isXHost("t.com"))
+        XCTAssertFalse(SocialFormat.isXHost("xx.company"))
+        XCTAssertFalse(SocialFormat.isXHost(nil))
+    }
+
+    // MARK: - 一覧に出す前に訳す（時計と訳し手を差し替える）
+
+    private func post(_ n: Int, _ text: String) -> SocialPost {
+        SocialPost(id: n, platform: "x", postId: String(n), url: "https://x.com/a/status/\(n)", authorName: "A", authorHandle: "a",
+                   authorAvatarUrl: nil, text: text, media: [], postedAt: "2026-11-29T00:00:00Z", likeCount: nil,
+                   repostCount: nil, replyCount: nil, viewCount: nil, quoted: nil, readAt: nil)
+    }
+
+    private let english = "I have been running the new coding agent against a large codebase for a whole week now."
+    private let english2 = "Background agents now run your whole test suite before they open a pull request."
+
+    /// 押すまで返さない訳し手
+    @MainActor
+    private final class GateEngine {
+        var calls: [[String]] = []
+        private var conts: [CheckedContinuation<[String], Error>] = []
+        func run(_ texts: [String]) async throws -> [String] {
+            calls.append(texts)
+            return try await withCheckedThrowingContinuation { conts.append($0) }
+        }
+        func release(_ f: ([String]) -> [String] = { $0.map { "訳:" + $0 } }) {
+            let cs = conts
+            conts.removeAll()
+            for (c, texts) in zip(cs, calls.suffix(cs.count)) { c.resume(returning: f(texts)) }
+        }
+        func fail(_ error: Error) {
+            let cs = conts
+            conts.removeAll()
+            for c in cs { c.resume(throwing: error) }
+        }
+    }
+
+    /// fire するまで進まない時計
+    @MainActor
+    private final class ManualClock {
+        private var conts: [CheckedContinuation<Void, Never>] = []
+        var waiting: Int { conts.count }
+        func sleep(_ d: Swift.Duration) async { await withCheckedContinuation { conts.append($0) } }
+        func fire() {
+            let cs = conts
+            conts.removeAll()
+            for c in cs { c.resume() }
+        }
+    }
+
+    @MainActor
+    private func until(_ cond: () -> Bool) async {
+        for _ in 0..<2000 where !cond() { await Task.yield() }
+    }
+
+    @MainActor
+    private func makeStore(_ posts: [SocialPost], cache: TranslationCache? = nil)
+        -> (SocialStore, GateEngine, ManualClock, URL) {
+        let url = tempFile()
+        let engine = GateEngine()
+        let clock = ManualClock()
+        let t = SocialTranslator(cache: cache ?? TranslationCache(fileURL: url),
+                                 engine: { _, texts in try await engine.run(texts) },
+                                 sleeper: { await clock.sleep($0) })
+        let store = SocialStore(translator: t, fetch: { _ in SocialPage(posts: posts, next: nil) })
+        return (store, engine, clock, url)
+    }
+
+    @MainActor
+    func testPostsNeedingTranslationWaitUntilTranslated() async {
+        let en = post(1, english), en2 = post(2, english2), ja = post(3, "これは日本語なので訳さない。")
+        let (store, engine, clock, url) = makeStore([en, ja, en2])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let task = Task { await store.reload() }
+        await until { !engine.calls.isEmpty }
+        XCTAssertEqual(engine.calls, [[english, english2]], "同じ言語はまとめて 1 回で訳す")
+        XCTAssertTrue(store.posts.isEmpty, "訳が揃うまで一覧に入らない")
+        XCTAssertTrue(store.isTranslatingIncoming)
+        engine.release()
+        await task.value
+        XCTAssertEqual(store.posts.map(\.id), [1, 3, 2])
+        XCTAssertFalse(store.isTranslatingIncoming)
+        XCTAssertEqual(store.translator.state(for: en), .translated("訳:" + english))
+        XCTAssertEqual(store.translator.state(for: en2), .translated("訳:" + english2))
+        XCTAssertEqual(store.translator.state(for: ja), .notNeeded)
+        clock.fire()
+    }
+
+    @MainActor
+    func testAfterWaitLimitPostsEnterButBodyStaysPending() async {
+        let en = post(1, english)
+        let (store, engine, clock, url) = makeStore([en])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let task = Task { await store.reload() }
+        await until { clock.waiting > 0 && !engine.calls.isEmpty }
+        XCTAssertTrue(store.posts.isEmpty)
+        clock.fire() // 8 秒が過ぎた
+        await task.value
+        XCTAssertEqual(store.posts.map(\.id), [1], "待ちきれなくても一覧には入る")
+        XCTAssertEqual(store.translator.state(for: en), .pending, "本文は原文でなく翻訳中")
+        engine.release()
+        await until { store.translator.state(for: en) != .pending }
+        XCTAssertEqual(store.translator.state(for: en), .translated("訳:" + english), "訳が来たら差し替わる")
+    }
+
+    @MainActor
+    func testJapaneseEntersWithoutWaiting() async {
+        let ja = post(3, "MCP サーバーを Cloudflare Workers で立てる手順をまとめました。")
+        let (store, engine, clock, url) = makeStore([ja])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let task = Task { await store.reload() }
+        await until { !store.posts.isEmpty }
+        XCTAssertEqual(store.posts.map(\.id), [3])
+        XCTAssertTrue(engine.calls.isEmpty)
+        XCTAssertEqual(clock.waiting, 0, "時計を待たない")
+        clock.fire()
+        await task.value
+    }
+
+    @MainActor
+    func testCachedEntersWithoutWaiting() async {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let cache = TranslationCache(fileURL: url)
+        let en = post(1, english)
+        cache.save("覚えていた訳", for: en.translationKey)
+        let (store, engine, clock, url2) = makeStore([en], cache: cache)
+        defer { try? FileManager.default.removeItem(at: url2) }
+        let task = Task { await store.reload() }
+        await until { !store.posts.isEmpty }
+        XCTAssertEqual(store.posts.map(\.id), [1])
+        XCTAssertEqual(store.translator.state(for: en), .translated("覚えていた訳"))
+        XCTAssertTrue(engine.calls.isEmpty)
+        XCTAssertEqual(clock.waiting, 0)
+        clock.fire()
+        await task.value
+    }
+
+    @MainActor
+    func testLoadMoreAppendsAfterTranslation() async {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = GateEngine()
+        let clock = ManualClock()
+        let t = SocialTranslator(cache: TranslationCache(fileURL: url), engine: { _, texts in try await engine.run(texts) },
+                                 sleeper: { await clock.sleep($0) })
+        let first = post(1, "最初のページは日本語だけ。"), more = post(2, english)
+        let store = SocialStore(translator: t, fetch: { before in
+            before == nil ? SocialPage(posts: [first], next: "c1") : SocialPage(posts: [more], next: nil)
+        })
+        await store.reload()
+        let task = Task { await store.loadMoreIfNeeded(after: first) }
+        await until { !engine.calls.isEmpty }
+        XCTAssertEqual(store.posts.map(\.id), [1], "続きも訳し終えるまで末尾に足さない")
+        XCTAssertTrue(store.isLoadingMore)
+        engine.release()
+        await task.value
+        XCTAssertEqual(store.posts.map(\.id), [1, 2])
+        XCTAssertEqual(store.translator.state(for: more), .translated("訳:" + english))
+        clock.fire()
+    }
+
+    @MainActor
+    func testGivenUpLanguageIsRetriedOnlyOnPullToRefresh() async {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = GateEngine()
+        let clock = ManualClock()
+        let t = SocialTranslator(cache: TranslationCache(fileURL: url), engine: { _, texts in try await engine.run(texts) },
+                                 sleeper: { await clock.sleep($0) })
+        var page = [post(1, english)]
+        let store = SocialStore(translator: t, fetch: { _ in SocialPage(posts: page, next: nil) })
+        let task = Task { await store.reload() }
+        await until { !engine.calls.isEmpty }
+        engine.fail(CancellationError()) // 言語データの確認を断られた（言語ごとの失敗）
+        await task.value
+        XCTAssertEqual(store.translator.state(for: page[0]), .failed("言語データがありません"))
+        // 同じ起動のうちは確認を出し直さない（訳し手を呼ばずに原文）
+        page = [post(2, english2), post(1, english)]
+        await store.reload()
+        XCTAssertEqual(engine.calls.count, 1)
+        XCTAssertEqual(store.translator.state(for: page[0]), .failed("言語データがありません"))
+        // 下へ引いて更新: もう一度だけ試す
+        let again = Task { await store.reload(userInitiated: true) }
+        await until { engine.calls.count == 2 }
+        XCTAssertEqual(engine.calls.last.map(Set.init), Set([english, english2]))
+        engine.release()
+        await again.value
+        XCTAssertEqual(store.translator.state(for: page[0]), .translated("訳:" + english2))
+        XCTAssertEqual(store.translator.state(for: page[1]), .translated("訳:" + english))
+        clock.fire()
+    }
 }

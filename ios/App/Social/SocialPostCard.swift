@@ -8,11 +8,15 @@ enum XStyle {
     static let mediaRadius: CGFloat = 16
 }
 
-/// 1件のカード: 左に丸いアバター、右に「名前 @handle · 経過時間」・本文（訳が既定）・翻訳の切り替え・画像・引用・数
+/// 1件のカード: 左に丸いアバター、右に「名前 @handle · 経過時間」・本文（訳が既定）・翻訳の切り替え・画像・引用・数。
+/// X へは行かない: カード・引用を押しても何もしない（押した見た目も出さない）。画像はアプリ内の全画面ビューア（onOpenMedia）、
+/// 本文のリンクは x.com 等を除いてアプリ内 Safari（SocialTimelineView の openURL）
 struct SocialPostCard: View {
     let post: SocialPost
     let translator: SocialTranslator
     var now: Date = Date()
+    /// 画像を押した: (その投稿・引用の media, 押した位置)
+    var onOpenMedia: ([SocialMedia], Int) -> Void = { _, _ in }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -21,11 +25,11 @@ struct SocialPostCard: View {
                 SocialHeader(name: post.displayName, handle: post.authorHandle, postedAt: post.postedAt, now: now, compact: false)
                 bodyText
                 if !post.media.isEmpty {
-                    SocialMediaGrid(media: post.media)
+                    SocialMediaGrid(media: post.media) { onOpenMedia(post.media, $0) }
                         .padding(.top, 6)
                 }
                 if let q = post.quoted {
-                    SocialQuotedCard(quoted: q, now: now)
+                    SocialQuotedCard(quoted: q, now: now, onOpenMedia: onOpenMedia)
                         .padding(.top, 6)
                 }
                 SocialMetrics(post: post)
@@ -34,8 +38,6 @@ struct SocialPostCard: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .contentShape(Rectangle())
-        .onTapGesture { SocialLink.open(post.link) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("social-post-\(post.postId)")
     }
@@ -44,18 +46,45 @@ struct SocialPostCard: View {
     private var bodyText: some View {
         let state = translator.state(for: post)
         let original = translator.showingOriginal.contains(post.translationKey)
-        let shown: String = {
-            if case .translated(let t) = state, !original { return t }
-            return post.text
-        }()
-        if !shown.isEmpty {
-            Text(SocialFormat.linkified(shown))
-                .font(.body)
-                .tint(XStyle.blue)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        if state == .pending {
+            // 訳を待っている: 原文は出さず、本文の位置に淡い伏せ字（文字は読めない）
+            SocialPendingText(length: post.text.count)
+        } else {
+            let shown: String = {
+                if case .translated(let t) = state, !original { return t }
+                return post.text
+            }()
+            if !shown.isEmpty {
+                Text(SocialFormat.linkified(shown))
+                    .font(.body)
+                    .tint(XStyle.blue)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         TranslationToggle(state: state, original: original) { translator.toggleOriginal(post) }
+    }
+}
+
+/// 訳を待っている本文の代わり: 原文の長さに合わせた行数の淡い帯（原文の文字は使わない）
+struct SocialPendingText: View {
+    let length: Int
+
+    var body: some View {
+        let lines = max(1, min(4, Int((Double(length) / 60).rounded(.up))))
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(0..<lines, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color(uiColor: .tertiarySystemFill))
+                    .frame(height: 13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, i == lines - 1 && lines > 1 ? 80 : 0)
+            }
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("翻訳中")
+        .accessibilityIdentifier("social-pending-text")
     }
 }
 
@@ -152,27 +181,29 @@ struct SocialAvatar: View {
 }
 
 /// 画像 1〜4 枚を角丸の格子に（5 枚目以降は出さない）。動画・GIF はサムネイルに再生印
+/// 画像を押すと onTap(位置)（アプリ内の全画面ビューア）。動画は再生印のまま押しても何もしない（X へ行かない）
 struct SocialMediaGrid: View {
     let media: [SocialMedia]
     var spacing: CGFloat = 2
+    var onTap: (Int) -> Void = { _ in }
 
     var body: some View {
         let items = Array(media.prefix(4))
         Group {
             switch items.count {
             case 1:
-                tile(items[0])
+                tile(items, 0)
             case 2:
-                HStack(spacing: spacing) { tile(items[0]); tile(items[1]) }
+                HStack(spacing: spacing) { tile(items, 0); tile(items, 1) }
             case 3:
                 HStack(spacing: spacing) {
-                    tile(items[0])
-                    VStack(spacing: spacing) { tile(items[1]); tile(items[2]) }
+                    tile(items, 0)
+                    VStack(spacing: spacing) { tile(items, 1); tile(items, 2) }
                 }
             default:
                 VStack(spacing: spacing) {
-                    HStack(spacing: spacing) { tile(items[0]); tile(items[1]) }
-                    HStack(spacing: spacing) { tile(items[2]); tile(items[3]) }
+                    HStack(spacing: spacing) { tile(items, 0); tile(items, 1) }
+                    HStack(spacing: spacing) { tile(items, 2); tile(items, 3) }
                 }
             }
         }
@@ -185,7 +216,22 @@ struct SocialMediaGrid: View {
         }
     }
 
-    private func tile(_ m: SocialMedia) -> some View {
+    @ViewBuilder
+    private func tile(_ items: [SocialMedia], _ i: Int) -> some View {
+        let m = items[i]
+        if m.isVideo {
+            tileBody(m)
+        } else {
+            tileBody(m)
+                .contentShape(Rectangle())
+                .onTapGesture { onTap(i) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("画像を大きく表示")
+                .accessibilityIdentifier("social-media-\(i)")
+        }
+    }
+
+    private func tileBody(_ m: SocialMedia) -> some View {
         Color(uiColor: .secondarySystemFill)
             .overlay {
                 if let u = URL(string: m.url) {
@@ -214,10 +260,11 @@ struct SocialMediaGrid: View {
     }
 }
 
-/// 引用元: 枠つきの小さな入れ子のカード。押すと引用元を開く
+/// 引用元: 枠つきの小さな入れ子のカード。押しても何もしない（X へ行かない）。画像だけアプリ内のビューア
 struct SocialQuotedCard: View {
     let quoted: SocialQuoted
     let now: Date
+    var onOpenMedia: ([SocialMedia], Int) -> Void = { _, _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -235,7 +282,7 @@ struct SocialQuotedCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let m = quoted.media, !m.isEmpty {
-                SocialMediaGrid(media: m)
+                SocialMediaGrid(media: m) { onOpenMedia(m, $0) }
                     .padding(.top, 4)
             }
         }
@@ -244,8 +291,6 @@ struct SocialQuotedCard: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onTapGesture { SocialLink.open(quoted.url.flatMap(URL.init(string:))) }
     }
 }
 
@@ -283,14 +328,5 @@ struct SocialMetrics: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
-    }
-}
-
-enum SocialLink {
-    /// 投稿の URL を開く。x.com のユニバーサルリンクなので X アプリがあればそちらで開く（無ければ Safari）
-    @MainActor
-    static func open(_ url: URL?) {
-        guard let url else { return }
-        UIApplication.shared.open(url)
     }
 }
