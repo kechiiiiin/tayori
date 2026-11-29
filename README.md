@@ -12,6 +12,7 @@ iPhone・iPad（・Apple Silicon の Mac）で読む自作の RSS フィーダ�
 ```
 worker/   Cloudflare Worker（Hono・TypeScript）＋ D1 マイグレーション＋テスト（node --test）
 ios/      XcodeGen の project.yml・SwiftUI アプリ・共有拡張（Share Extension）
+mcp-proxy/  tayori-mcp（workers.dev 上の取り次ぎ Worker・後述）
 scripts/  setup-access.sh（Access を作る一回きり）・import-rururu.mjs（rururu の購読を流し込む一回きり）
 docs/screenshots/  シミュレータの実画面
 ```
@@ -203,3 +204,12 @@ rururu の App Password は rururu CLI の設定（`~/.config/rururu/config.json
 
 - Mac は同じアプリ（iPad 版を Apple Silicon で動かす）で済むか・TestFlight で入るか
 - 段階2: memo 付きの paw が通るか（未確認）、rururu に無いサイトのチャンネル登録、送る手順のスキル化（`tayori-paw`）
+
+## tayori-mcp（`mcp-proxy/`）
+
+Grok Bot（Cursor のバックエンド）からの通信が、ゾーンのボット対策で tayori に届かない。そこで **workers.dev 上に小さな取り次ぎ Worker `tayori-mcp` を置き、Service Binding（`TAYORI`）で tayori へ渡す**。
+
+- 取り次ぐのは `/mcp`（完全一致）、`/.well-known/oauth-protected-resource`・`oauth-authorization-server`（とその下）、`/.well-known/openid-configuration` だけ。それ以外（`/api` など）は 404 `{"error":"not_found"}`
+- 転送先は `https://tayori.kechiiiiin.com` + 元のパス・クエリ。メソッド・ヘッダ・本文・応答はそのまま
+- **認証はしない**。`/mcp` の Bearer は tayori 側の `MCP_TOKENS` が確かめる。D1・secret は持たない
+- デプロイ: `cd mcp-proxy && npx wrangler deploy`（tayori が先にデプロイ済みであること。`npm run check` で型とテスト。型・テストは `worker/node_modules` を借りる）

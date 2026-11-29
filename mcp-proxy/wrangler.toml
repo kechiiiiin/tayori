@@ -1,0 +1,16 @@
+name = "tayori-mcp"
+main = "src/index.ts"
+# worker/wrangler.toml と同じ
+compatibility_date = "2026-08-22"
+
+# Grok Bot（Cursor のバックエンド）がゾーンのボット対策で tayori に届かないため、
+# workers.dev 上のこの取り次ぎ Worker から Service Binding で /mcp だけ渡す
+workers_dev = true
+preview_urls = false
+
+[[services]]
+binding = "TAYORI"
+service = "tayori"
+
+[observability]
+enabled = true

@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "typeRoots": ["../worker/node_modules/@types", "../worker/node_modules/@cloudflare"],
+    "types": ["workers-types", "node"]
+  },
+  "include": ["src", "test"]
+}
