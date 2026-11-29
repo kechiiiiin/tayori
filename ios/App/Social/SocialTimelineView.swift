@@ -1,5 +1,4 @@
 import SwiftUI
-import Translation
 
 /// 下のタブ「X」: Grok Bot が送った X の投稿のタイムライン（新しい順）
 struct SocialTimelineView: View {
@@ -73,12 +72,10 @@ struct SocialTimelineView: View {
             .fullScreenCover(item: $viewer) { SocialMediaViewer(item: $0) }
             }
         }
-        // 言語データのダウンロードの確認はシステムがこの画面の上に出す（Translation の正規の流れ）
-        .translationTask(store.translator.configuration) { session in
-            await store.translator.run(session)
-        }
+        // 訳のセッション（.translationTask）は RootView に付けてある（タブを開く前から先読みで訳すため）
         .task {
-            if !store.loadedOnce { await store.reload() }
+            // 保存した一覧（または先読みの結果）はもう出ている。古ければ裏で読み直し、訳し終えてから差し替わる
+            await store.refreshIfStale(reason: "tab")
             #if DEBUG
             // 撮影用: -tayoriSocialPlayURL <mp4 の URL> でその動画を全画面ビューアで再生
             let args = ProcessInfo.processInfo.arguments

@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 
 /// 下のタブバーで「ポッドキャスト」「記事」「X」を切り替える（段階3・X は段階4）。並びはポッドキャストが左で、起動したときもポッドキャスト（2026-11-24）。
 /// 記事のプッシュ通知をタップしたとき（記事をアプリ内 Safari で開くとき）は記事のタブへ切り替える。
@@ -14,6 +15,7 @@ struct RootView: View {
     @State private var mainTab: MainTab = .podcasts
     @State private var router = PodcastRouter.shared
     @State private var showPlayer = false
+    @State private var social = SocialStore.shared
 
     enum Route: Hashable { case sites, settings }
     enum MainTab: Hashable { case articles, podcasts, x }
@@ -71,7 +73,14 @@ struct RootView: View {
                 .presentationDetents([.medium])
                 .presentationBackground(Color(uiColor: .systemBackground))
         }
+        // X の訳のセッション。タブの外側（常にある場所）に付け、起動時・前面に戻ったときの先読みで X タブを開く前に訳しておく。
+        // 言語データのダウンロードの確認はシステムがこの上に出す（Translation の正規の流れ）
+        .translationTask(social.translator.configuration) { session in
+            await social.translator.run(session)
+        }
         .task {
+            // X の先読み（取得 → 訳す → 一覧へ・保存）。ポッドキャストのタブのままでも裏で進める
+            if model.isConfigured { Task { await social.refreshIfStale(reason: "launch") } }
             await model.reload()
             await applyDemo()
             // 通知: 許可を求めて端末を登録し、起動前にタップされた通知の記事があれば開く（Push.swift）
@@ -84,6 +93,8 @@ struct RootView: View {
                 Task { await PodcastStore.shared.refresh() }
                 // 設定アプリで通知の許可が変わっていたら、お知らせを受け取るか（alerts）を登録し直す
                 Task { await PushManager.shared.resync() }
+                // X: 前回の取得から数分たっていれば先読み（起動直後の .active は launch と重なるので同じ読み込みを待つだけ）
+                if model.isConfigured { Task { await social.refreshIfStale(reason: "active") } }
             }
         }
     }
@@ -121,7 +132,7 @@ struct RootView: View {
     /// DEBUG のスクリーンショット用: 起動引数で画面の状態を作る
     ///   -tayoriTab unread|commented|all  -tayoriScreen sites  -tayoriDemo opened|comment|safari|listcomment  -tayoriSharePreview <URL>
     ///   -tayoriMainTab podcasts|articles|x（下のタブ・既定はポッドキャスト）
-    ///   -tayoriSocialDemo（X タブにサーバーなしのデモ投稿・SocialStore）・-tayoriSocialOriginal（デモで原文を表示）・-tayoriSocialSlowTranslate（デモの英1・中3の訳に30秒）・-tayoriSocialDemoRefresh（デモで更新を1回走らせる）・-tayoriSocialViewer（画像ビューアを開く）・-tayoriSocialDark（X をダークで）・-tayoriPlayer open（全画面プレーヤーを開く）
+    ///   -tayoriSocialDemo（X タブにサーバーなしのデモ投稿・SocialStore）・-tayoriSocialOriginal（デモで原文を表示）・-tayoriSocialSlowTranslate（デモの英1・中3の訳に30秒）・-tayoriSocialDemoRefresh（デモで更新を1回走らせる）・-tayoriSocialDemoKeep（デモの一覧と訳を tmp に覚えて次の起動で読み戻す）・-tayoriSocialViewer（画像ビューアを開く）・-tayoriSocialDark（X をダークで）・-tayoriPlayer open（全画面プレーヤーを開く）
     private func applyDemo() async {
         #if DEBUG
         guard !demoApplied else { return }

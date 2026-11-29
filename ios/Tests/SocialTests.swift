@@ -1,4 +1,5 @@
 import XCTest
+import Translation
 @testable import Tayori
 
 /// X タブ（段階4）: 経過時間・数の丸め・言語判定（日本語は訳さない）・訳の保存と読み出し
@@ -224,7 +225,7 @@ final class SocialTests: XCTestCase {
         let t = SocialTranslator(cache: cache ?? TranslationCache(fileURL: url),
                                  engine: { _, texts in try await engine.run(texts) },
                                  sleeper: { await clock.sleep($0) })
-        let store = SocialStore(translator: t, fetch: { _ in SocialPage(posts: posts, next: nil) })
+        let store = SocialStore(translator: t, snapshotURL: nil, fetch: { _ in SocialPage(posts: posts, next: nil) })
         return (store, engine, clock, url)
     }
 
@@ -307,7 +308,7 @@ final class SocialTests: XCTestCase {
         let t = SocialTranslator(cache: TranslationCache(fileURL: url), engine: { _, texts in try await engine.run(texts) },
                                  sleeper: { await clock.sleep($0) })
         let first = post(1, "最初のページは日本語だけ。"), more = post(2, english)
-        let store = SocialStore(translator: t, fetch: { before in
+        let store = SocialStore(translator: t, snapshotURL: nil, fetch: { before in
             before == nil ? SocialPage(posts: [first], next: "c1") : SocialPage(posts: [more], next: nil)
         })
         await store.reload()
@@ -331,7 +332,7 @@ final class SocialTests: XCTestCase {
         let t = SocialTranslator(cache: TranslationCache(fileURL: url), engine: { _, texts in try await engine.run(texts) },
                                  sleeper: { await clock.sleep($0) })
         var page = [post(1, english)]
-        let store = SocialStore(translator: t, fetch: { _ in SocialPage(posts: page, next: nil) })
+        let store = SocialStore(translator: t, snapshotURL: nil, fetch: { _ in SocialPage(posts: page, next: nil) })
         let task = Task { await store.reload() }
         await until { !engine.calls.isEmpty }
         engine.fail(CancellationError()) // 言語データの確認を断られた（言語ごとの失敗）
@@ -351,6 +352,125 @@ final class SocialTests: XCTestCase {
         XCTAssertEqual(store.translator.state(for: page[0]), .translated("訳:" + english2))
         XCTAssertEqual(store.translator.state(for: page[1]), .translated("訳:" + english))
         clock.fire()
+    }
+
+    // MARK: - 一覧の保存と先読み
+
+    @MainActor
+    private final class FetchCounter { var n = 0 }
+
+    @MainActor
+    func testSnapshotIsRestoredOnNextLaunchWithTranslations() async {
+        let cacheURL = tempFile(), snapURL = tempFile()
+        defer { try? FileManager.default.removeItem(at: cacheURL); try? FileManager.default.removeItem(at: snapURL) }
+        let en = post(1, english), ja = post(2, "これは日本語なので訳さない。")
+        let engine: SocialTranslator.Engine = { _, texts in texts.map { "訳:" + $0 } }
+        let t1 = SocialTranslator(cache: TranslationCache(fileURL: cacheURL), engine: engine)
+        let fetchedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = SocialStore(translator: t1, snapshotURL: snapURL, now: { fetchedAt },
+                                fetch: { _ in SocialPage(posts: [en, ja], next: "c1") })
+        XCTAssertTrue(first.posts.isEmpty, "保存が無ければ空から")
+        await first.reload()
+        XCTAssertEqual(first.posts.map(\.id), [1, 2])
+
+        // 次の起動: 取得せずに保存した一覧が出る。訳は TranslationCache から（原文を出さない）
+        let fetches = FetchCounter()
+        let t2 = SocialTranslator(cache: TranslationCache(fileURL: cacheURL), engine: { _, _ in XCTFail("訳し直さない"); return [] })
+        let second = SocialStore(translator: t2, snapshotURL: snapURL, now: { fetchedAt.addingTimeInterval(60) },
+                                 fetch: { _ in fetches.n += 1; return SocialPage(posts: [], next: nil) })
+        XCTAssertEqual(second.posts.map(\.id), [1, 2])
+        XCTAssertEqual(second.next, "c1")
+        XCTAssertTrue(second.loadedOnce)
+        XCTAssertEqual(second.lastFetchedAt, fetchedAt)
+        XCTAssertEqual(second.translator.state(for: en), .translated("訳:" + english))
+        XCTAssertEqual(second.translator.state(for: ja), .notNeeded)
+        XCTAssertEqual(fetches.n, 0)
+    }
+
+    func testSnapshotKeepsOnlyTheFirstPage() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let many = (1...(SocialSnapshot.limit + 10)).map { post($0, "日本語の投稿 \($0)") }
+        SocialSnapshot(posts: many, next: "c", fetchedAt: Date()).save(to: url)
+        let back = try XCTUnwrap(SocialSnapshot.load(from: url))
+        XCTAssertEqual(back.posts.count, SocialSnapshot.limit)
+        XCTAssertEqual(back.posts.first?.id, 1)
+        XCTAssertNil(SocialSnapshot.load(from: tempFile()), "無ければ nil")
+    }
+
+    @MainActor
+    func testRefreshIfStaleSkipsWhenFreshAndFetchesWhenOld() async {
+        let cacheURL = tempFile(), snapURL = tempFile()
+        defer { try? FileManager.default.removeItem(at: cacheURL); try? FileManager.default.removeItem(at: snapURL) }
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let fetches = FetchCounter()
+        let store = SocialStore(translator: SocialTranslator(cache: TranslationCache(fileURL: cacheURL)),
+                                snapshotURL: snapURL, now: { clock },
+                                fetch: { _ in fetches.n += 1; return SocialPage(posts: [self.post(fetches.n, "日本語の投稿")], next: nil) })
+        await store.refreshIfStale(reason: "launch")
+        XCTAssertEqual(fetches.n, 1, "まだ一度も取っていなければ取る")
+        clock.addTimeInterval(SocialStore.staleAfter - 10)
+        await store.refreshIfStale(reason: "active")
+        XCTAssertEqual(fetches.n, 1, "数分以内は飛ばす")
+        clock.addTimeInterval(20)
+        await store.refreshIfStale(reason: "tab")
+        XCTAssertEqual(fetches.n, 2, "古くなったら取り直す")
+        XCTAssertEqual(store.posts.map(\.id), [2])
+        XCTAssertEqual(SocialSnapshot.load(from: snapURL)?.posts.map(\.id), [2], "取り直したら保存も差し替わる")
+    }
+
+    @MainActor
+    func testOverlappingRefreshesShareOneFetch() async {
+        let (store, engine, clock, url) = makeStore([post(1, english)])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let launch = Task { await store.refreshIfStale(reason: "launch") }
+        await until { !engine.calls.isEmpty }
+        let tab = Task { await store.refreshIfStale(reason: "tab") }
+        let active = Task { await store.refreshIfStale(reason: "active") }
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(engine.calls.count, 1, "先読みと重なっても取得・翻訳は 1 回")
+        XCTAssertTrue(store.posts.isEmpty, "訳し終えるまで一覧に入らない")
+        engine.release()
+        await launch.value; await tab.value; await active.value
+        XCTAssertEqual(store.posts.map(\.id), [1])
+        XCTAssertEqual(store.translator.state(for: store.posts[0]), .translated("訳:" + english))
+        clock.fire()
+    }
+
+    @MainActor
+    func testBackgroundRefreshAppliesOnlyWhenAllTranslated() async {
+        let cacheURL = tempFile(), snapURL = tempFile()
+        defer { try? FileManager.default.removeItem(at: cacheURL); try? FileManager.default.removeItem(at: snapURL) }
+        var fail = true
+        let t = SocialTranslator(cache: TranslationCache(fileURL: cacheURL), engine: { _, texts in
+            if fail { throw TranslationError.notInstalled }
+            return texts.map { "訳:" + $0 }
+        })
+        let en = post(1, english), ja = post(2, "日本語の投稿。")
+        let store = SocialStore(translator: t, snapshotURL: snapURL, fetch: { _ in SocialPage(posts: [en, ja], next: nil) })
+        let notApplied = await store.backgroundRefresh()
+        XCTAssertFalse(notApplied, "言語データが無ければ一覧を差し替えない")
+        XCTAssertTrue(store.posts.isEmpty)
+        XCTAssertEqual(store.translator.state(for: en), .pending, "裏では原文に確定させない")
+        XCTAssertNil(SocialSnapshot.load(from: snapURL))
+        fail = false
+        let applied = await store.backgroundRefresh()
+        XCTAssertTrue(applied)
+        XCTAssertEqual(store.posts.map(\.id), [1, 2])
+        XCTAssertEqual(store.translator.state(for: en), .translated("訳:" + english))
+        XCTAssertEqual(SocialSnapshot.load(from: snapURL)?.posts.map(\.id), [1, 2])
+    }
+
+    @MainActor
+    func testBackgroundScheduleAimsAtGrokTimesJST() {
+        let f = ISO8601DateFormatter()
+        // JST 06:30 → 次の 7:15 JST（1 時間後の 7:30 より早い）
+        XCTAssertEqual(BackgroundRefresh.nextBeginDate(after: f.date(from: "2026-11-28T21:30:00Z")!), f.date(from: "2026-11-28T22:15:00Z")!)
+        // JST 12:00 → 1 時間後（18:15 より早い）
+        XCTAssertEqual(BackgroundRefresh.nextBeginDate(after: f.date(from: "2026-11-29T03:00:00Z")!), f.date(from: "2026-11-29T04:00:00Z")!)
+        XCTAssertEqual(BackgroundRefresh.nextSocialSlot(after: f.date(from: "2026-11-29T03:00:00Z")!), f.date(from: "2026-11-29T09:15:00Z")!)
+        // JST 18:15 ちょうど → 次は翌朝 7:15
+        XCTAssertEqual(BackgroundRefresh.nextSocialSlot(after: f.date(from: "2026-11-29T09:15:00Z")!), f.date(from: "2026-11-29T22:15:00Z")!)
     }
 
     // MARK: - 動画のサムネイル・ビューアの並び

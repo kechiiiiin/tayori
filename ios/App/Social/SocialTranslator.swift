@@ -125,6 +125,78 @@ final class SocialTranslator {
         if showingOriginal.contains(key) { showingOriginal.remove(key) } else { showingOriginal.insert(key) }
     }
 
+    // MARK: - 裏で訳す（BGAppRefreshTask・view が無い）
+
+    /// 言語データが入っている言語だけ、`TranslationSession(installedSource:target:)` で訳して覚える（確認は出さない・出せない）。
+    /// 入っていない言語は何もしない（.pending のまま。前面に来たとき .translationTask の経路で訳す）。
+    /// 差し替えの訳し手（engine）があればそれを使う（テスト）
+    func translateInstalled(_ posts: [SocialPost]) async {
+        var byLang: [String: (lang: Locale.Language, jobs: [(key: String, text: String)])] = [:]
+        for p in posts {
+            let key = p.translationKey
+            if states[key] != nil && states[key] != .pending { continue }
+            if let t = cache.text(for: key) {
+                settle(key, .translated(t))
+                continue
+            }
+            guard let lang = SocialFormat.languageToTranslate(p.text) else {
+                states[key] = .notNeeded
+                continue
+            }
+            // 前面の待ち行列に入っているものはそちらに任せる
+            if queue.contains(where: { $0.key == key }) { continue }
+            let code = lang.minimalIdentifier
+            byLang[code, default: (lang, [])].jobs.append((key, p.text))
+        }
+        for (code, group) in byLang {
+            if Task.isCancelled { return }
+            let translate: ([String]) async throws -> [String]
+            if let engine {
+                translate = { try await engine(group.lang, $0) }
+            } else {
+                let status = await LanguageAvailability().status(from: group.lang, to: Self.target)
+                guard status == .installed else {
+                    socialLog.info("bg translate skipped lang=\(code, privacy: .public) status=\(String(describing: status), privacy: .public)")
+                    continue
+                }
+                let session = TranslationSession(installedSource: group.lang, target: Self.target)
+                translate = { texts in
+                    let requests = texts.enumerated().map {
+                        TranslationSession.Request(sourceText: $0.element, clientIdentifier: String($0.offset))
+                    }
+                    let responses = try await session.translations(from: requests)
+                    var out = Array(repeating: "", count: texts.count)
+                    var got = Set<Int>()
+                    for r in responses {
+                        if let i = r.clientIdentifier.flatMap(Int.init), out.indices.contains(i) {
+                            out[i] = r.targetText
+                            got.insert(i)
+                        }
+                    }
+                    guard got.count == texts.count else { throw ItemFailure(reason: "訳せませんでした") }
+                    return out
+                }
+            }
+            var start = 0
+            while start < group.jobs.count {
+                if Task.isCancelled { return }
+                let batch = Array(group.jobs[start..<min(start + Self.batchSize, group.jobs.count)])
+                start += Self.batchSize
+                do {
+                    let out = try await translate(batch.map(\.text))
+                    guard out.count == batch.count else { continue }
+                    for (job, t) in zip(batch, out) {
+                        cache.save(t, for: job.key)
+                        settle(job.key, .translated(t))
+                    }
+                } catch {
+                    // 裏では原文に確定させない（前面の経路でもう一度）
+                    socialLog.info("bg translate failed lang=\(code, privacy: .public) count=\(batch.count, privacy: .public)")
+                }
+            }
+        }
+    }
+
     // MARK: - 決着と待ち
 
     private func settle(_ key: String, _ state: State) {
