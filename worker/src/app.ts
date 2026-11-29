@@ -7,7 +7,7 @@ import { requireAccess } from "./auth.ts";
 import { addFeed, normalizeUrl, refreshFeed, type FetchDeps } from "./fetcher.ts";
 import { handleMcp, MCP_BEARER_DEFAULT_SOURCE } from "./mcp.ts";
 import { requireMcpToken } from "./mcp-auth.ts";
-import { getEpisode, getPodcast, listEpisodes, listPodcasts } from "./podcast.ts";
+import { getEpisode, getPodcast, listEpisodes, listPodcasts, setEpisodeComment, setEpisodeRead } from "./podcast.ts";
 import {
   addSocialPosts,
   categoryExists,
@@ -231,8 +231,8 @@ export function createApp(deps: AppDeps = defaultDeps) {
     if (cat === undefined && paw === undefined) return err(c, 400, "bad_category");
     const row = await getFeedRow(c.env.DB, id);
     if (!row) return err(c, 404, "not_found");
-    // 番組はカテゴリを持たない・rururu へも送らない（回は記事ではない）
-    if (row.kind === "podcast" && ((cat !== undefined && cat !== null) || paw === true)) return err(c, 400, "bad_kind");
+    // 番組はカテゴリを持たない。rururu へは送れる（聴き終えた回を積む・段階3.5）
+    if (row.kind === "podcast" && cat !== undefined && cat !== null) return err(c, 400, "bad_kind");
     if (cat !== undefined && !(await setFeedCategory(c.env.DB, id, cat))) return err(c, 404, "not_found");
     if (paw !== undefined && !(await setFeedRururuPaw(c.env.DB, id, paw))) return err(c, 404, "not_found");
     return c.json({ feed: await getFeedView(c.env.DB, id) });
@@ -261,7 +261,7 @@ export function createApp(deps: AppDeps = defaultDeps) {
 
   // ---------------- rururu への paw キュー（段階2） ----------------
 
-  /** まだ送っていない・飛ばしていないもの（積んだ順）。comment は送る時点の items.comment */
+  /** まだ送っていない・飛ばしていないもの（積んだ順・記事と番組の回を同じ形で）。comment は送る時点の items／episodes の comment */
   app.get("/api/paw_queue", async (c) => c.json({ queue: await listPawQueue(c.env.DB) }));
 
   /** 送れた: { rururu_item_id }（rururu 側の item の id）を控える */
@@ -343,11 +343,36 @@ export function createApp(deps: AppDeps = defaultDeps) {
     return c.json(await listEpisodes(c.env.DB, { ...q, feed: row.id }));
   });
 
-  /** 全番組の新着（新しい順）。after_id で「まだ見ていない回」 */
+  /** 全番組の新着（新しい順）。after_id で「まだ見ていない回」。commented=1 でコメントのある回だけ（新しい順） */
   app.get("/api/episodes", async (c) => {
     const q = episodeQuery(c);
     if (typeof q === "string") return err(c, 400, q);
-    return c.json(await listEpisodes(c.env.DB, q));
+    const cq = c.req.query("commented");
+    if (cq !== undefined && cq !== "" && cq !== "0" && cq !== "1") return err(c, 400, "bad_commented");
+    return c.json(await listEpisodes(c.env.DB, { ...q, commented: cq === "1" }));
+  });
+
+  /** 聴き終えたにする（段階3.5・既読＝聴き終えた）。もう聴き終えていれば時刻は変えない */
+  app.post("/api/episodes/:id/read", async (c) => {
+    const id = parseId(c.req.param("id"));
+    const episode = id === null ? null : await setEpisodeRead(c.env.DB, id, true, deps.now());
+    return episode ? c.json({ episode }) : err(c, 404, "not_found");
+  });
+
+  app.delete("/api/episodes/:id/read", async (c) => {
+    const id = parseId(c.req.param("id"));
+    const episode = id === null ? null : await setEpisodeRead(c.env.DB, id, false, deps.now());
+    return episode ? c.json({ episode }) : err(c, 404, "not_found");
+  });
+
+  /** コメントを書く・直す。空文字（空白だけ）で消す。記事と同じ上限・正規化 */
+  app.put("/api/episodes/:id/comment", async (c) => {
+    const id = parseId(c.req.param("id"));
+    if (id === null) return err(c, 404, "not_found");
+    const comment = normalizeComment((await body(c)).comment);
+    if (comment === undefined) return err(c, 400, "bad_comment");
+    const episode = await setEpisodeComment(c.env.DB, id, comment, deps.now());
+    return episode ? c.json({ episode }) : err(c, 404, "not_found");
   });
 
   /** 1回の詳細（説明＝ショーノートの HTML つき・一覧には載せない） */

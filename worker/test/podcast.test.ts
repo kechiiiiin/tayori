@@ -89,7 +89,8 @@ test("POST /api/podcasts: 番組として足し、回の音声・長さを保存
   const eps = (await s.call("GET", `/api/podcasts/${id}/episodes`)).json;
   assert.deepEqual(eps.episodes.map((e: any) => e.title), ["#3 冬の装備", "#2 秋の山小屋", "#1 はじめまして"]);
   assert.deepEqual(Object.keys(eps.episodes[0]).sort(), [
-    "duration_sec", "enclosure_type", "enclosure_url", "feed_id", "feed_image_url", "feed_title", "id", "published_at", "sort_at", "title", "url",
+    "comment", "comment_updated_at", "duration_sec", "enclosure_type", "enclosure_url", "feed_id", "feed_image_url", "feed_title", "id",
+    "published_at", "read_at", "sort_at", "title", "url",
   ]);
   assert.equal(eps.episodes[0].feed_image_url, "https://show.example/art.jpg");
   assert.equal(eps.next, null);

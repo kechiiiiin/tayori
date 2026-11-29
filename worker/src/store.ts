@@ -213,17 +213,17 @@ export async function setFeedCategory(db: D1Database, id: number, categoryId: nu
 }
 
 /**
- * 「rururu に送る」の切り替え。オンにしても過去の既読は積まない（オン以降に既読にしたものだけ）。
+ * 「rururu に送る」の切り替え（記事のサイトも番組も）。オンにしても過去の既読は積まない（オン以降に既読にしたものだけ）。
  * オフにしたら、そのサイトのまだ送っていないキュー行は外す（送った控えは残す）
  */
 export async function setFeedRururuPaw(db: D1Database, id: number, on: boolean): Promise<boolean> {
   const r = await db.prepare("UPDATE feeds SET rururu_paw = ? WHERE id = ?").bind(on ? 1 : 0, id).run();
   if ((r.meta?.changes ?? 0) === 0) return false;
   if (!on) {
-    await db
-      .prepare("DELETE FROM paw_queue WHERE sent_at IS NULL AND item_id IN (SELECT id FROM items WHERE feed_id = ?)")
-      .bind(id)
-      .run();
+    await db.batch([
+      db.prepare("DELETE FROM paw_queue WHERE sent_at IS NULL AND item_id IN (SELECT id FROM items WHERE feed_id = ?)").bind(id),
+      db.prepare("DELETE FROM episode_paw_queue WHERE sent_at IS NULL AND episode_id IN (SELECT id FROM episodes WHERE feed_id = ?)").bind(id),
+    ]);
   }
   return true;
 }
@@ -232,6 +232,7 @@ export async function setFeedRururuPaw(db: D1Database, id: number, on: boolean):
 export async function deleteFeed(db: D1Database, id: number): Promise<boolean> {
   if (!(await getFeedRow(db, id))) return false;
   await db.batch([
+    db.prepare("DELETE FROM episode_paw_queue WHERE episode_id IN (SELECT id FROM episodes WHERE feed_id = ?)").bind(id),
     db.prepare("DELETE FROM episodes WHERE feed_id = ?").bind(id),
     db.prepare("DELETE FROM paw_queue WHERE item_id IN (SELECT id FROM items WHERE feed_id = ?)").bind(id),
     db.prepare("DELETE FROM items WHERE feed_id = ?").bind(id),
@@ -440,8 +441,19 @@ export async function setRead(db: D1Database, id: number, read: boolean, now: Da
 
 // ---------------- rururu への paw キュー（段階2） ----------------
 
+/** paw キューの鍵（/api/paw_queue/:item_id）: 回は この数 + episodes.id。記事は items.id のまま（桁を離して重ならないように） */
+export const EPISODE_PAW_KEY_OFFSET = 1_000_000_000_000;
+
+/**
+ * paw キューの1行。記事（paw_queue）と回（episode_paw_queue）を同じ形で返す。
+ * item_id は sent／skip に渡す鍵（記事＝items.id・回＝EPISODE_PAW_KEY_OFFSET + episodes.id）
+ */
 export interface PawQueueEntry {
   item_id: number;
+  /** 記事か回か（段階3.5で足した・送り方は同じ） */
+  kind: "article" | "episode";
+  /** 回なら episodes.id、記事なら null */
+  episode_id: number | null;
   url: string | null;
   title: string;
   feed_id: number;
@@ -456,18 +468,32 @@ export interface PawQueueEntry {
 
 export const MAX_SKIP_REASON = 200;
 
-/** まだ送っていない・飛ばしていないものを積んだ順に */
+/** まだ送っていない・飛ばしていないものを積んだ順に（記事と回をまぜて）。url は回のページ（link・無い回は null） */
 export async function listPawQueue(db: D1Database): Promise<PawQueueEntry[]> {
   return (
     await db
       .prepare(
-        `SELECT q.item_id, i.url, i.title, i.feed_id, f.title AS feed_title, f.feed_url, f.site_url, i.comment, i.read_at, q.queued_at
+        `SELECT q.item_id, 'article' AS kind, NULL AS episode_id, i.url, i.title, i.feed_id, f.title AS feed_title, f.feed_url, f.site_url,
+                i.comment, i.read_at, q.queued_at
            FROM paw_queue q JOIN items i ON i.id = q.item_id JOIN feeds f ON f.id = i.feed_id
           WHERE q.sent_at IS NULL AND q.skipped_at IS NULL
-          ORDER BY q.queued_at, q.item_id`,
+         UNION ALL
+         SELECT ?1 + q.episode_id, 'episode', q.episode_id, e.url, e.title, e.feed_id, f.title, f.feed_url, f.site_url,
+                e.comment, e.read_at, q.queued_at
+           FROM episode_paw_queue q JOIN episodes e ON e.id = q.episode_id JOIN feeds f ON f.id = e.feed_id
+          WHERE q.sent_at IS NULL AND q.skipped_at IS NULL
+          ORDER BY queued_at, item_id`,
       )
+      .bind(EPISODE_PAW_KEY_OFFSET)
       .all<PawQueueEntry>()
   ).results;
+}
+
+/** 鍵 → どちらの表のどの行か */
+function pawTarget(key: number): { table: "paw_queue" | "episode_paw_queue"; col: "item_id" | "episode_id"; id: number } {
+  return key > EPISODE_PAW_KEY_OFFSET
+    ? { table: "episode_paw_queue", col: "episode_id", id: key - EPISODE_PAW_KEY_OFFSET }
+    : { table: "paw_queue", col: "item_id", id: key };
 }
 
 /** rururu の item の id: 正の整数（数字の文字列も受ける） */
@@ -485,8 +511,9 @@ export function normalizeSkipReason(v: unknown): string | null {
 
 type PawMark = "ok" | "not_found" | "already_sent";
 
-async function pawRow(db: D1Database, itemId: number) {
-  return db.prepare("SELECT sent_at FROM paw_queue WHERE item_id = ?").bind(itemId).first<{ sent_at: string | null }>();
+async function pawRow(db: D1Database, key: number) {
+  const t = pawTarget(key);
+  return db.prepare(`SELECT sent_at FROM ${t.table} WHERE ${t.col} = ?`).bind(t.id).first<{ sent_at: string | null }>();
 }
 
 /** 送れた: rururu の item の id を控え、sent_at を入れる（飛ばしていたものでも送れたら送った扱い） */
@@ -494,9 +521,10 @@ export async function markPawSent(db: D1Database, itemId: number, rururuItemId: 
   const row = await pawRow(db, itemId);
   if (!row) return "not_found";
   if (row.sent_at) return "already_sent";
+  const t = pawTarget(itemId);
   await db
-    .prepare("UPDATE paw_queue SET sent_at = ?, rururu_item_id = ?, skipped_at = NULL, skip_reason = NULL, error = NULL WHERE item_id = ?")
-    .bind(now.toISOString(), rururuItemId, itemId)
+    .prepare(`UPDATE ${t.table} SET sent_at = ?, rururu_item_id = ?, skipped_at = NULL, skip_reason = NULL, error = NULL WHERE ${t.col} = ?`)
+    .bind(now.toISOString(), rururuItemId, t.id)
     .run();
   return "ok";
 }
@@ -506,7 +534,8 @@ export async function markPawSkipped(db: D1Database, itemId: number, reason: str
   const row = await pawRow(db, itemId);
   if (!row) return "not_found";
   if (row.sent_at) return "already_sent";
-  await db.prepare("UPDATE paw_queue SET skipped_at = ?, skip_reason = ? WHERE item_id = ?").bind(now.toISOString(), reason, itemId).run();
+  const t = pawTarget(itemId);
+  await db.prepare(`UPDATE ${t.table} SET skipped_at = ?, skip_reason = ? WHERE ${t.col} = ?`).bind(now.toISOString(), reason, t.id).run();
   return "ok";
 }
 
