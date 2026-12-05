@@ -11,10 +11,10 @@ async function withFeed(s: ReturnType<typeof setup>) {
   return (await s.call("GET", "/api/items")).json.items as any[];
 }
 
-test("一覧: 既定は未読だけ・新しい順（日付の無い記事は取った時刻で並ぶ）。記事の形", async () => {
+test("一覧: 既定は未読だけ・古い順（日付の無い記事は取った時刻で並ぶ）。記事の形", async () => {
   const s = setup();
   const items = await withFeed(s);
-  assert.deepEqual(items.map((i) => i.title), ["日付の無い記事", "1on1 を「報告会」にしないための三つの問い", '設計レビューで "決めない" を決める']);
+  assert.deepEqual(items.map((i) => i.title), ['設計レビューで "決めない" を決める', "1on1 を「報告会」にしないための三つの問い", "日付の無い記事"]);
   assert.deepEqual(Object.keys(items[0]).sort(), [
     "category_id", "comment", "comment_updated_at", "feed_id", "feed_title", "id", "published_at", "read_at", "sort_at", "title", "url",
   ]);
@@ -50,7 +50,7 @@ test("POST /read で既読、DELETE /read で未読に戻る。もう一度 POST
 
 test("コメント: 既読とは別。「コメントあり」は既読でも未読でも出る。空文字で消える", async () => {
   const s = setup();
-  const [c, a, b] = await withFeed(s);
+  const [b, a, c] = await withFeed(s); // 古い順: b が最古・c（日付の無い記事）が最後
   let r = await s.call("PUT", `/api/items/${a.id}/comment`, { comment: "  二つ目の問いは来週試す\r\n  " });
   assert.equal(r.json.item.comment, "二つ目の問いは来週試す");
   assert.equal(r.json.item.comment_updated_at, "2026-11-18T03:00:00.000Z");
@@ -58,7 +58,7 @@ test("コメント: 既読とは別。「コメントあり」は既読でも未
   await s.call("PUT", `/api/items/${b.id}/comment`, { comment: "タイムラインを先に" });
   await s.call("POST", `/api/items/${b.id}/read`);
   const commented = (await s.call("GET", "/api/items?state=commented")).json.items;
-  assert.deepEqual(commented.map((i: any) => [i.id, i.read_at !== null]), [[a.id, false], [b.id, true]]);
+  assert.deepEqual(commented.map((i: any) => [i.id, i.read_at !== null]), [[b.id, true], [a.id, false]]);
   r = await s.call("PUT", `/api/items/${a.id}/comment`, { comment: "   " });
   assert.equal(r.json.item.comment, null);
   assert.equal(r.json.item.comment_updated_at, null);
@@ -70,7 +70,7 @@ test("コメント: 既読とは別。「コメントあり」は既読でも未
 
 test("90 日: 既読でコメント無しだけ消える。未読・コメントあり・既読 90 日未満は残る", async () => {
   const s = setup();
-  const [c, a, b] = await withFeed(s);
+  const [b, a, c] = await withFeed(s); // 古い順: b が最古・c（日付の無い記事）が最後
   await s.call("POST", `/api/items/${a.id}/read`); // 既読・コメント無し → 消える
   await s.call("POST", `/api/items/${b.id}/read`);
   await s.call("PUT", `/api/items/${b.id}/comment`, { comment: "残す" }); // 既読・コメントあり → 残る

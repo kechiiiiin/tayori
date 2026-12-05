@@ -373,11 +373,12 @@ export async function listItems(
     args.push(q.feed);
   }
   if (q.before) {
-    where.push("(i.sort_at < ? OR (i.sort_at = ? AND i.id < ?))");
+    // 古い順の一覧なので、`before`（互換のため名前はそのまま）は「このカーソルより後（新しい側）」を意味する
+    where.push("(i.sort_at > ? OR (i.sort_at = ? AND i.id > ?))");
     args.push(q.before.sort_at, q.before.sort_at, q.before.id);
   }
   const limit = Math.max(1, Math.min(q.limit ?? PAGE_SIZE, 200));
-  const sql = `${ITEM_VIEW} WHERE ${where.join(" AND ")} ORDER BY i.sort_at DESC, i.id DESC LIMIT ?`;
+  const sql = `${ITEM_VIEW} WHERE ${where.join(" AND ")} ORDER BY i.sort_at ASC, i.id ASC LIMIT ?`;
   const rows = (
     await db
       .prepare(sql)

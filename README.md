@@ -2,7 +2,7 @@
 
 iPhone・iPad（・Apple Silicon の Mac）で読む自作の RSS フィーダー。段階1は rururu を意識しない、ふつうのフィーダー。
 
-- 一覧は**未読だけ・新しい順**。上のタブで「未読／コメントあり／すべて」、その下のカテゴリで絞る
+- 一覧は**未読だけ・古い順（先に溜まったものから読む）**。上のタブで「未読／コメントあり／すべて」、その下のカテゴリで絞る
 - 記事をタップすると**アプリ内の Safari 画面**で書いた人のページが開く。**開いただけでは既読にしない**
 - 戻ってくると下に「既読にする」「コメント」のバー。一覧で左へスワイプしても既読。既読は取り消せる
 - コメントは記事ごとの自分だけのメモ。既読にしても「コメントあり」から見返せる
@@ -37,7 +37,7 @@ docs/screenshots/  シミュレータの実画面
 
 | メソッド | パス | 本文・クエリ |
 | --- | --- | --- |
-| GET | `/api/items` | `state=unread\|commented\|all`・`category=<id>\|none`・`feed=<id>`・`before=<next>`・`limit` → `{ items, next }` |
+| GET | `/api/items` | `state=unread\|commented\|all`・`category=<id>\|none`・`feed=<id>`・`before=<next>`（古い順で、そのカーソルより後ろ）・`limit` → `{ items, next }`（`sort_at` の古い順） |
 | GET | `/api/items/read-on?date=YYYY-MM-DD` | `read_at` が JST のその日の記事を `read_at` 昇順で（かけら帳 iOS の「読んだ記事」）→ `{ items }`。日付が不正なら 400 `bad_date` |
 | POST / DELETE | `/api/items/:id/read` | 既読にする／戻す → `{ item }` |
 | PUT | `/api/items/:id/comment` | `{ comment }`（空文字で消す）→ `{ item }` |
