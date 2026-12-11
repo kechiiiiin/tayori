@@ -147,6 +147,9 @@ struct RootView: View {
         if value("-tayoriMainTab") == "x" { mainTab = .x }
         // 起動直後は scenePhase の読み直しと重なるので、一覧が埋まるまで待つ（最大 5 秒）
         for _ in 0..<50 where model.items.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+        if let f = value("-tayoriDebugPlayFile") {
+            PodcastStore.shared.debugPlayFile(f, speed: Double(value("-tayoriDebugSpeed") ?? "") ?? 1.0)
+        }
         if value("-tayoriPlayer") == "open" {
             // 再生の始まり（ポッドキャストのページの読み込み後）を最大 15 秒待つ
             for _ in 0..<150 where PodcastStore.shared.nowPlaying == nil { try? await Task.sleep(for: .milliseconds(100)) }

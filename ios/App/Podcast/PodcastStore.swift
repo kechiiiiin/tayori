@@ -138,6 +138,8 @@ final class PodcastStore {
     private var endObserver: NSObjectProtocol?
     private var readyObservation: NSKeyValueObservation?
     private var lastSavedAt = Date.distantPast
+    /// 完了待ちの seek の数（0 のときだけ時間の見張りが currentTime を更新する）
+    private var pendingSeeks = 0
     private var configured = false
     /// 読み込み失敗で1回作り直した回の id（無限ループにしないため、次の load で消す）
     private var reloadedOnFailure: Set<Int> = []
@@ -633,8 +635,10 @@ final class PodcastStore {
         let d = duration > 0 ? duration : .greatestFiniteMagnitude
         let t = max(0, min(seconds, d - 0.5))
         currentTime = t
+        pendingSeeks += 1
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
+                self?.pendingSeeks -= 1
                 self?.savePosition()
                 self?.updateNowPlayingInfo()
             }
@@ -828,7 +832,8 @@ final class PodcastStore {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if t.seconds.isFinite { self.currentTime = t.seconds }
+                // seek の最中は古い位置で上書きしない（飛んだ先の表示が一瞬戻る）
+                if t.seconds.isFinite, self.pendingSeeks == 0 { self.currentTime = t.seconds }
                 if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
                 if self.isPlaying, Date().timeIntervalSince(self.lastSavedAt) > 5 { self.savePosition() }
             }
@@ -943,6 +948,20 @@ final class PodcastStore {
     // MARK: - DEBUG（スクリーンショット・UI テスト）
 
     #if DEBUG
+    /// 起動引数 -tayoriDebugPlayFile <パス>: 手元の音声ファイルを「ダウンロード済みの回」として再生する（シークの UI テスト用・Worker 不要）
+    func debugPlayFile(_ path: String, speed: Double) {
+        let ep = Episode(id: 999_001, feedId: 999, feedTitle: "Debug", feedImageUrl: nil, title: "debug tone", url: nil,
+                         publishedAt: nil, sortAt: "2026-01-01T00:00:00Z", enclosureUrl: "https://example.invalid/debug.mp3",
+                         enclosureType: "audio/mpeg", durationSec: nil)
+        let dest = EpisodeDownloader.fileURL(for: ep)
+        try? FileManager.default.removeItem(at: dest)
+        try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest)
+        downloaded.insert(ep.id)
+        setSpeed(speed)
+        mutate { $0.nowPlaying = ep }
+        load(ep, autoplay: true)
+    }
+
     /// 起動引数 -tayoriPodcastPosition: 途中まで聴いたことにする
     func debugSetPosition(_ sec: Double, for episodeId: Int) {
         mutate { $0.positions[episodeId] = sec }

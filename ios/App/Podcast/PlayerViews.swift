@@ -54,11 +54,18 @@ struct MiniPlayer: View {
     }
 }
 
+private final class ScrubBox {
+    var value: Double = 0
+    var dragging = false
+}
+
 /// 全画面のプレーヤー: アートワーク・シーク・15秒戻し／30秒送り・速度・次に聴く回
 struct FullPlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var store = PodcastStore.shared
     @State private var scrubbing: Double?
+    /// つまみの最後の値と「持っている最中か」（State は set の直後に読むと古いので、参照型で持つ）
+    @State private var scrubBox = ScrubBox()
     @State private var showSpeed = false
     /// コメントを書く回（聴いている途中の入口・段階3.5）
     @State private var commentTarget: Episode?
@@ -180,12 +187,27 @@ struct FullPlayerView: View {
         let t = scrubbing ?? store.currentTime
         return VStack(spacing: 4) {
             Slider(
-                value: Binding(get: { min(t, max(total, 1)) }, set: { scrubbing = $0 }),
+                value: Binding(get: { min(t, max(total, 1)) }, set: { v in
+                    // 離したあとに遅れて届く set で「つまみを持っている」状態に戻さない
+                    guard scrubBox.dragging else { return }
+                    scrubBox.value = v
+                    scrubbing = v
+                }),
                 in: 0...max(total, 1),
                 onEditingChanged: { editing in
-                    if !editing, let s = scrubbing {
-                        store.seek(to: s)
-                        scrubbing = nil
+                    if editing {
+                        scrubBox.dragging = true
+                        scrubBox.value = scrubbing ?? store.currentTime
+                    } else {
+                        // 最後の値は State でなく箱から読む（State の読みは直前の set に遅れる）
+                        // この closure は描画の最中に呼ばれることがあり、ここで State を nil に戻すと無視されて
+                        // つまみが掴まれたまま（バーが止まる）になる。次の runloop で戻す
+                        scrubBox.dragging = false
+                        let target = scrubBox.value
+                        Task { @MainActor in
+                            store.seek(to: target)
+                            scrubbing = nil
+                        }
                     }
                 }
             )
