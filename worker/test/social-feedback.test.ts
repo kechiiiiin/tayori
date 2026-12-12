@@ -156,6 +156,7 @@ test("評価: 付け・押し直し・メモ・解除が効き、list_feedback �
   // メモだけ更新・空文字はメモを消す
   r = await s.call("PUT", `/api/social/posts/${id2}/feedback`, { rating: "up", note: "  " });
   assert.equal(r.json.note, null);
+  s.clock.set("2026-12-12T07:00:00Z");
   r = await s.call("PUT", `/api/social/posts/${id1}/feedback`, { rating: "up", note: "良い記事" });
   assert.equal(r.json.note, "良い記事");
   assert.equal(s.count("SELECT COUNT(*) AS n FROM social_feedback"), 3); // 1投稿1行
@@ -168,7 +169,7 @@ test("評価: 付け・押し直し・メモ・解除が効き、list_feedback �
 
   // list_feedback: 新しい順・写しを持つ
   let fb = (await mcp(s, "list_feedback", {})).body;
-  assert.equal(fb.since, "2026-11-28T06:00:00.000Z"); // 省略は now（06:00）の14日前
+  assert.equal(fb.since, "2026-11-28T07:00:00.000Z"); // 省略は now（07:00）の14日前
   assert.deepEqual(fb.feedback.map((f: any) => f.post_id.slice(-2)), ["01", "02", "C1"]); // 評価や更新が新しい順（1: 最後にメモ→2→C1）
   assert.deepEqual(Object.keys(fb.feedback[0]).sort(), ["author_handle", "kind", "note", "pick_reason", "platform", "post_id", "rated_at", "rating", "tags", "url"]);
   assert.equal(fb.feedback[0].kind, "article");
