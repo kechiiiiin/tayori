@@ -76,6 +76,10 @@ final class PushManager: NSObject {
 
     /// 「通知」オンで未決なら許可を求め、どの場合も端末トークンを取り直す（サイレントプッシュは許可が要らない）
     private func requestAndRegister() async {
+        #if DEBUG
+        // 撮影用: -tayoriNoPush で許可ダイアログを出さない（シミュレータの新しい端末で画面を隠すため）
+        if ProcessInfo.processInfo.arguments.contains("-tayoriNoPush") { return }
+        #endif
         if enabled && authorization == .notDetermined {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
             await refreshAuthorization()

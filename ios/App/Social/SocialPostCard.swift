@@ -49,7 +49,7 @@ struct SocialPostCard: View {
                     SocialQuotedCard(quoted: q, now: now, onOpenMedia: onOpenMedia)
                         .padding(.top, 6)
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     SocialMetrics(post: post)
                     Spacer(minLength: 0)
                     SocialRatingButtons(rating: post.rating, onRate: onRate)
@@ -195,7 +195,7 @@ struct SocialRatingButtons: View {
     let onRate: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 4) {
             button("up", filled: "hand.thumbsup.fill", plain: "hand.thumbsup", label: "良い")
             button("down", filled: "hand.thumbsdown.fill", plain: "hand.thumbsdown", label: "不要")
         }
@@ -207,7 +207,7 @@ struct SocialRatingButtons: View {
             Image(systemName: on ? filled : plain)
                 .font(.system(size: 16))
                 .foregroundStyle(on ? Theme.accent : Color.secondary)
-                .frame(width: 30, height: 30)
+                .frame(width: 32, height: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -429,21 +429,30 @@ struct SocialMetrics: View {
             Metric(icon: "chart.bar.xaxis", value: post.viewCount, label: "閲覧"),
         ].filter { $0.value != nil }
         if !items.isEmpty {
-            HStack(spacing: 0) {
-                ForEach(items) { m in
-                    HStack(spacing: 4) {
-                        Image(systemName: m.icon)
-                        Text(SocialFormat.count(m.value ?? 0)).monospacedDigit()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(m.label) \(SocialFormat.count(m.value ?? 0))")
-                }
+            // 幅が足りなければ（評価ボタンが右にある）間隔と文字を詰め、それでも足りなければ末尾（閲覧）を外す。数字は切らない
+            ViewThatFits(in: .horizontal) {
+                row(items, spacing: 10, font: .footnote)
+                row(items, spacing: 6, font: .caption)
+                row(Array(items.prefix(3)), spacing: 6, font: .caption)
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
         }
+    }
+
+    private func row(_ items: [Metric], spacing: CGFloat, font: Font) -> some View {
+        HStack(spacing: spacing) {
+            ForEach(items) { m in
+                HStack(spacing: 3) {
+                    Image(systemName: m.icon)
+                    Text(SocialFormat.count(m.value ?? 0)).monospacedDigit()
+                }
+                .fixedSize()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(m.label) \(SocialFormat.count(m.value ?? 0))")
+            }
+        }
+        .font(font)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
     }
 }
 
