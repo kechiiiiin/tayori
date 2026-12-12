@@ -29,17 +29,6 @@ struct SocialPostCard: View {
             SocialAvatar(url: post.authorAvatarUrl, name: post.displayName, size: XStyle.avatar)
             VStack(alignment: .leading, spacing: 4) {
                 SocialHeader(name: post.displayName, handle: post.authorHandle, postedAt: post.postedAt, now: now, compact: false)
-                SocialKindAndTags(kind: post.kind, tags: post.tags, onTag: onTag)
-                if let reason = post.pickReason, !reason.isEmpty {
-                    Label {
-                        Text(reason).lineLimit(1)
-                    } icon: {
-                        Image(systemName: "lightbulb")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("social-pick-reason")
-                }
                 bodyText
                 if !post.media.isEmpty {
                     SocialMediaGrid(media: post.media) { onOpenMedia(post.media, $0) }
@@ -49,12 +38,28 @@ struct SocialPostCard: View {
                     SocialQuotedCard(quoted: q, now: now, onOpenMedia: onOpenMedia)
                         .padding(.top, 6)
                 }
-                HStack(spacing: 4) {
-                    SocialMetrics(post: post)
-                    Spacer(minLength: 0)
+                SocialMetrics(post: post)
+                    .padding(.top, 8)
+                // 帯: 細い区切り線の下に 左=記事の印・タグ・拾った理由／右=👍👎。タグも理由も無くても評価は常に要るので出す
+                Divider().padding(.top, 8)
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        SocialKindAndTags(kind: post.kind, tags: post.tags, onTag: onTag)
+                        if let reason = post.pickReason, !reason.isEmpty {
+                            Label {
+                                Text(reason).lineLimit(1)
+                            } icon: {
+                                Image(systemName: "lightbulb")
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("social-pick-reason")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     SocialRatingButtons(rating: post.rating, onRate: onRate)
                 }
-                .padding(.top, 6)
+                .padding(.top, 2)
                 if post.rating != nil {
                     SocialNoteField(note: post.note ?? "", onCommit: onNote)
                         .padding(.top, 2)
@@ -81,7 +86,7 @@ struct SocialPostCard: View {
             }()
             if !shown.isEmpty {
                 Text(SocialFormat.linkified(shown))
-                    .font(.body)
+                    .font(.subheadline)
                     .tint(XStyle.blue)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -189,7 +194,7 @@ struct SocialKindAndTags: View {
     }
 }
 
-/// 指標の行の右端の 👍／👎（SF Symbols）。押すと塗りつぶし・同じものをもう一度で解除
+/// 帯の右端の 👍／👎（SF Symbols）。押すと塗りつぶし・同じものをもう一度で解除
 struct SocialRatingButtons: View {
     let rating: String?
     let onRate: (String) -> Void
@@ -410,7 +415,7 @@ struct SocialQuotedCard: View {
     }
 }
 
-/// 下の数（返信・リポスト・いいね・閲覧）。空（null）のものは出さない
+/// 下の数（返信・リポスト・いいね・閲覧）を横幅いっぱいに等間隔（X と同じ）、右端に共有。空（null）の数は出さない
 struct SocialMetrics: View {
     let post: SocialPost
 
@@ -428,18 +433,19 @@ struct SocialMetrics: View {
             Metric(icon: "heart", value: post.likeCount, label: "いいね"),
             Metric(icon: "chart.bar.xaxis", value: post.viewCount, label: "閲覧"),
         ].filter { $0.value != nil }
-        if !items.isEmpty {
-            // 幅が足りなければ（評価ボタンが右にある）間隔と文字を詰め、それでも足りなければ末尾（閲覧）を外す。数字は切らない
+        let shareURL = URL(string: post.url)
+        if !items.isEmpty || shareURL != nil {
+            // 幅が足りなければ文字を詰め、それでも足りなければ末尾（閲覧）を外す。数字は切らない
             ViewThatFits(in: .horizontal) {
-                row(items, spacing: 10, font: .footnote)
-                row(items, spacing: 6, font: .caption)
-                row(Array(items.prefix(3)), spacing: 6, font: .caption)
+                row(items, font: .footnote, shareURL: shareURL)
+                row(items, font: .caption, shareURL: shareURL)
+                row(Array(items.prefix(3)), font: .caption, shareURL: shareURL)
             }
         }
     }
 
-    private func row(_ items: [Metric], spacing: CGFloat, font: Font) -> some View {
-        HStack(spacing: spacing) {
+    private func row(_ items: [Metric], font: Font, shareURL: URL?) -> some View {
+        HStack(spacing: 0) {
             ForEach(items) { m in
                 HStack(spacing: 3) {
                     Image(systemName: m.icon)
@@ -448,6 +454,17 @@ struct SocialMetrics: View {
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(m.label) \(SocialFormat.count(m.value ?? 0))")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let shareURL {
+                ShareLink(item: shareURL) {
+                    Image(systemName: "square.and.arrow.up")
+                        .frame(width: 28, height: 24, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("共有")
+                .accessibilityIdentifier("social-share")
             }
         }
         .font(font)
