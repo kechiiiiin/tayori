@@ -44,21 +44,13 @@ enum SocialFormat {
 
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    /// X へ行くホスト（x.com・twitter.com・t.co とそのサブドメイン）。本文ではリンクにしない
-    static let xHosts = ["x.com", "twitter.com", "t.co"]
-
-    static func isXHost(_ host: String?) -> Bool {
-        guard let h = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")), !h.isEmpty else { return false }
-        return xHosts.contains { h == $0 || h.hasSuffix("." + $0) }
-    }
-
-    /// 本文の中の URL をリンクにする（http(s) だけ・X へ行くホストはただの文字のまま）
+    /// 本文の中の URL をリンクにする（http(s) は t.co・x.com も含め全部。押すと Safari アプリで開く）
     static func linkified(_ text: String) -> AttributedString {
         var a = AttributedString(text)
         guard let det = linkDetector else { return a }
         let ns = text as NSString
         for m in det.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            guard let url = m.url, url.scheme == "http" || url.scheme == "https", !isXHost(url.host),
+            guard let url = m.url, url.scheme == "http" || url.scheme == "https",
                   let r = Range(m.range, in: text),
                   let lo = AttributedString.Index(r.lowerBound, within: a),
                   let hi = AttributedString.Index(r.upperBound, within: a) else { continue }

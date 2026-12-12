@@ -22,9 +22,9 @@ enum SocialDemo {
         }
         return [
             p(1, "Simon Willison", "simonw", avatar: img("simonw-avatar", 96, 96),
-              "I've been running Claude Code against a 40k line codebase for a week. The trick that helped most: keep a short NOTES.md the agent updates after every task. Write-up here: https://simonwillison.net/2026/Nov/29/notes/",
+              "I've been running Claude Code against a 40k line codebase for a week. The trick that helped most: keep a short NOTES.md the agent updates after every task. Write-up here: https://simonwillison.net/2026/Nov/29/notes/ (thread https://t.co/AbC123xyz)",
               sec: 180, reply: 42, repost: 318, like: 2_874, view: 412_000,
-              kind: "article", tags: ["AI", "エージェント"], reason: "長いコードベースでの運用ノウハウで、記事としてまとまっている",
+              kind: "article", tags: ["AI", "エージェント"], reason: "長いコードベースで一週間エージェントを回した運用ノウハウが、NOTES.md を更新させるという具体的な手順つきで記事としてまとまっている",
               rating: "up", note: "こういう実運用の話がほしい"),
             p(2, "npaka", "npaka123", avatar: nil,
               "MCP サーバーを Cloudflare Workers で立てる手順をまとめました。状態を持たない Streamable HTTP なら 100 行くらいで動きます。",
@@ -86,7 +86,7 @@ enum SocialDemo {
 
     /// post_id → 訳（デモの差し込み）（7 だけ入れず、訳せないときの表示を見せる）
     static let translations: [String: String] = [
-        "186400000000000001": "Claude Code を 4 万行のコードベースで 1 週間動かしてみた。いちばん効いたコツは、作業のたびにエージェントが更新する短い NOTES.md を置くこと。まとめはこちら: https://simonwillison.net/2026/Nov/29/notes/",
+        "186400000000000001": "Claude Code を 4 万行のコードベースで 1 週間動かしてみた。いちばん効いたコツは、作業のたびにエージェントが更新する短い NOTES.md を置くこと。まとめはこちら: https://simonwillison.net/2026/Nov/29/notes/ （スレッド https://t.co/AbC123xyz）",
         "186400000000000003": "新しいコーディングエージェントを試してみた。いちばんの感想は、モデルそのものよりコンテキストの管理のほうが大事だということ。作業を小さく分け、一歩ごとにテストを書かせる。",
         "186400000000000004": "研究室の中をのぞく: 今週のロボティクスのデモから 4 枚。",
         "186400000000000005": "エージェントの記憶について、これまで読んだ中でいちばん分かりやすい説明。",

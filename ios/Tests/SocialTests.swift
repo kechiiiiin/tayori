@@ -150,20 +150,14 @@ final class SocialTests: XCTestCase {
         XCTAssertNil(q.media)
     }
 
-    // MARK: - リンク（X へは行かない）
+    // MARK: - リンク（全部 Safari アプリで開く）
 
-    func testLinkifiedSkipsXHosts() {
-        let text = "元 https://x.com/a/status/1 と https://mobile.twitter.com/b と https://t.co/abc と https://simonwillison.net/x.com と https://notx.com/ を見て"
+    func testLinkifiedLinksAllHttpUrls() {
+        let text = "元 https://x.com/a/status/1 と https://mobile.twitter.com/b と https://t.co/abc と https://simonwillison.net/x.com を見て"
         let a = SocialFormat.linkified(text)
         let links = a.runs.compactMap { $0.link?.absoluteString }
-        XCTAssertEqual(links, ["https://simonwillison.net/x.com", "https://notx.com/"])
-        XCTAssertEqual(String(a.characters), text, "リンクにしない URL も文字はそのまま")
-        XCTAssertTrue(SocialFormat.isXHost("X.com"))
-        XCTAssertTrue(SocialFormat.isXHost("www.twitter.com"))
-        XCTAssertTrue(SocialFormat.isXHost("t.co"))
-        XCTAssertFalse(SocialFormat.isXHost("t.com"))
-        XCTAssertFalse(SocialFormat.isXHost("xx.company"))
-        XCTAssertFalse(SocialFormat.isXHost(nil))
+        XCTAssertEqual(links, ["https://x.com/a/status/1", "https://mobile.twitter.com/b", "https://t.co/abc", "https://simonwillison.net/x.com"])
+        XCTAssertEqual(String(a.characters), text)
     }
 
     // MARK: - 一覧に出す前に訳す（時計と訳し手を差し替える）
@@ -536,11 +530,6 @@ final class SocialTests: XCTestCase {
         XCTAssertEqual(item?.pages[2], .video(URL(string: media[2].url)!, loop: true))
         XCTAssertEqual(item?.hasVideo, true)
         XCTAssertNil(SocialMediaViewerItem(media: [SocialMedia(type: "video", url: "")], tapped: 0))
-    }
-
-    func testVideoHostIsNotAnXHost() {
-        XCTAssertFalse(SocialFormat.isXHost("video.twimg.com"))
-        XCTAssertFalse(SocialFormat.isXHost("pbs.twimg.com"))
     }
 
     func testThumbnailUrlDecodesFromSnakeCase() throws {

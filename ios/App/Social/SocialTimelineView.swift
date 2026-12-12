@@ -81,12 +81,8 @@ struct SocialTimelineView: View {
             .navigationTitle("X")
             .navigationBarTitleDisplayMode(.inline)
             .background(Color(uiColor: .systemBackground))
-            // 本文のリンクはアプリ内 Safari で（Safari アプリにも X にも出さない。x.com 等は linkified でリンクにしていない）
-            .environment(\.openURL, OpenURLAction { url in
-                if SocialFormat.isXHost(url.host) { return .discarded }
-                SafariPresenter.present(url: url) {}
-                return .handled
-            })
+            // 本文のリンク（t.co・x.com も含む）は Safari アプリで開く。カード・引用そのものを押しても何もしない
+            .environment(\.openURL, OpenURLAction { _ in .systemAction })
             .fullScreenCover(item: $viewer) { SocialMediaViewer(item: $0) }
             }
         }

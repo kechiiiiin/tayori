@@ -10,7 +10,7 @@ enum XStyle {
 
 /// 1件のカード: 左に丸いアバター、右に「名前 @handle · 経過時間」・本文（訳が既定）・翻訳の切り替え・画像・引用・数。
 /// X へは行かない: カード・引用を押しても何もしない（押した見た目も出さない）。画像はアプリ内の全画面ビューア（onOpenMedia）、
-/// 本文のリンクは x.com 等を除いてアプリ内 Safari（SocialTimelineView の openURL）
+/// 本文のリンクは全部 Safari アプリで開く（SocialTimelineView の openURL）
 struct SocialPostCard: View {
     let post: SocialPost
     let translator: SocialTranslator
@@ -47,10 +47,12 @@ struct SocialPostCard: View {
                         SocialKindAndTags(kind: post.kind, tags: post.tags, onTag: onTag)
                         if let reason = post.pickReason, !reason.isEmpty {
                             Label {
-                                Text(reason).lineLimit(1)
+                                Text(reason)
+                                    .fixedSize(horizontal: false, vertical: true)
                             } icon: {
                                 Image(systemName: "lightbulb")
                             }
+                            .labelStyle(TopAlignedLabelStyle())
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("social-pick-reason")
@@ -493,6 +495,17 @@ private struct SocialVideoThumb: View {
             guard media.thumbnailUrl == nil, let u = URL(string: media.url) else { return }
             frame = SocialVideoThumbnails.shared.cached(for: u)
             if frame == nil { frame = await SocialVideoThumbnails.shared.image(for: u) }
+        }
+    }
+}
+
+
+/// アイコンを1行目の先頭にそろえ、本文は折り返して全文出すラベル
+private struct TopAlignedLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            configuration.icon
+            configuration.title
         }
     }
 }
