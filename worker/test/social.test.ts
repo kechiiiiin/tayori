@@ -169,7 +169,7 @@ test("MCP: initialize → notifications/initialized → tools/list → tools/cal
 
   res = await rpc(s, "tools/list", {}, 2);
   const list = (await res.json()) as any;
-  assert.deepEqual(list.result.tools.map((t: any) => t.name), ["add_posts", "list_known_post_ids"]);
+  assert.deepEqual(list.result.tools.map((t: any) => t.name), ["add_posts", "list_known_post_ids", "list_feedback"]);
   const add = list.result.tools[0];
   assert.equal(add.inputSchema.type, "object");
   assert.deepEqual(add.inputSchema.required, ["posts"]);
@@ -321,7 +321,7 @@ test("/mcp: 正しい Bearer で initialize → tools/list → add_posts が通�
   assert.equal(res.status, 200);
   assert.equal(((await res.json()) as any).result.serverInfo.name, "tayori");
   res = await bearer(s, { jsonrpc: "2.0", id: 2, method: "tools/list" }, `Bearer ${TOK}`);
-  assert.deepEqual(((await res.json()) as any).result.tools.map((t: any) => t.name), ["add_posts", "list_known_post_ids"]);
+  assert.deepEqual(((await res.json()) as any).result.tools.map((t: any) => t.name), ["add_posts", "list_known_post_ids", "list_feedback"]);
   res = await bearer(s, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "add_posts", arguments: { posts: [post(1, { source: undefined }), post(2, { source: "other-bot" })] } } }, auth);
   const call = (await res.json()) as any;
   assert.deepEqual(JSON.parse(call.result.content[0].text), { inserted: 2, skipped: 0, rejected: [] });

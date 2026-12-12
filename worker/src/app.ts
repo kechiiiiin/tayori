@@ -17,6 +17,9 @@ import {
   isPlatform,
   listKnownPostIds,
   listSocialPosts,
+  listSocialTags,
+  setSocialFeedback,
+  MAX_FEEDBACK_NOTE,
   MAX_SOCIAL_POSTS,
   MAX_SOCIAL_READ_IDS,
   markSocialPostsRead,
@@ -409,7 +412,46 @@ export function createApp(deps: AppDeps = defaultDeps) {
     const lq = c.req.query("limit");
     const limit = lq ? parseId(lq) : undefined;
     if (limit === null) return err(c, 400, "bad_limit");
-    return c.json(await listSocialPosts(c.env.DB, { platform: pq ? (pq as "x" | "instagram") : undefined, before, limit }));
+    const kq = c.req.query("kind");
+    if (kq !== undefined && kq !== "" && kq !== "post" && kq !== "article") return err(c, 400, "bad_kind");
+    const tag = c.req.query("tag") || undefined;
+    return c.json(
+      await listSocialPosts(c.env.DB, {
+        platform: pq ? (pq as "x" | "instagram") : undefined,
+        kind: kq ? (kq as "post" | "article") : undefined,
+        tag,
+        before,
+        limit,
+      }),
+    );
+  });
+
+  /** タグの一覧（直近 90 日の投稿・多い順）: platform=x|instagram（省略で両方）→ { tags: [{ tag, count }] } */
+  app.get("/api/social/tags", async (c) => {
+    const pq = c.req.query("platform");
+    if (pq !== undefined && pq !== "" && !isPlatform(pq)) return err(c, 400, "bad_platform");
+    return c.json({ tags: await listSocialTags(c.env.DB, pq ? (pq as "x" | "instagram") : undefined, deps.now()) });
+  });
+
+  /** 評価: { rating: "up"|"down"|null, note?: string|null（200字まで）} → { rating, note, rated_at }。null で評価を消す（メモも消える） */
+  app.put("/api/social/posts/:id/feedback", async (c) => {
+    const id = parseId(c.req.param("id"));
+    if (id === null) return err(c, 404, "not_found");
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return err(c, 400, "bad_feedback");
+    }
+    const b = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+    if (!b || !(b.rating === null || b.rating === "up" || b.rating === "down")) return err(c, 400, "bad_rating");
+    let note: string | null | undefined;
+    if (b.note !== undefined && b.note !== null) {
+      if (typeof b.note !== "string" || [...b.note].length > MAX_FEEDBACK_NOTE) return err(c, 400, "bad_note", { max: MAX_FEEDBACK_NOTE });
+      note = b.note;
+    } else if (b.note === null) note = null;
+    const r = await setSocialFeedback(c.env.DB, id, b.rating, note, deps.now());
+    return r === "not_found" ? err(c, 404, "not_found") : c.json(r);
   });
 
   /** 画面に出た投稿を既読にする: { ids: [social_posts.id]（最大 MAX_SOCIAL_READ_IDS）} → { updated }（既読済みは数えない・触らない） */

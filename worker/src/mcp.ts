@@ -8,6 +8,7 @@ import {
   addSocialPosts,
   isPlatform,
   listKnownPostIds,
+  listSocialFeedback,
   MAX_SOCIAL_POSTS,
   normalizeIsoTime,
 } from "./store.ts";
@@ -69,6 +70,15 @@ const postItemSchema = {
       type: ["object", "null"],
       description: "引用元の投稿（任意）。同じ形のオブジェクト（post_id・url・author_handle・text・posted_at など）",
     },
+    text_ja: { type: ["string", "null"], minLength: 1, maxLength: 10000, description: "本文の日本語訳（任意）。text は訳さず原文のまま送り、訳はここに入れる" },
+    kind: { type: ["string", "null"], enum: ["post", "article", null], description: '種別（任意）。通常の投稿は "post"、記事（長文・リンク先の記事）は "article"' },
+    tags: {
+      type: ["array", "null"],
+      maxItems: 10,
+      items: { type: "string", maxLength: 30 },
+      description: "話題のタグ（任意・最大10個・1個30字まで）。アプリでの絞り込みに使われるので、同じ話題には同じ表記を使う",
+    },
+    pick_reason: { type: ["string", "null"], maxLength: 200, description: "この投稿を拾った理由（任意・200字まで・1行）" },
     source: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,50}$", description: '送り手の名前（例 "grok-bot"・省略時は "mcp"）' },
   },
   required: ["platform", "post_id", "url", "author_handle", "text", "posted_at"],
@@ -84,7 +94,9 @@ export const TOOLS = [
       "本文は改変しない（要約・翻訳・整形をしない）。url は投稿の正規 URL。posted_at は ISO 8601（タイムゾーンつき）。platform は x か instagram。" +
       "既にある投稿（platform と post_id が同じ）は飛ばされるだけなので、送り直してよい。" +
       "結果は JSON で { inserted, skipped, rejected: [{ index, reason }] }。rejected の行は直して送り直す。" +
-      "送る前に list_known_post_ids で既にある post_id を除くと無駄がない",
+      "送る前に list_known_post_ids で既にある post_id を除くと無駄がない。" +
+      "任意の text_ja（日本語訳）・kind（post か article）・tags（最大10個）・pick_reason（拾った理由）を付けると、アプリで訳・種別・タグ・理由つきで読める。" +
+      "list_feedback で啓輔さんの評価（良い／不要）とメモを見て、次の選び方に活かす",
     inputSchema: {
       type: "object",
       properties: {
@@ -108,6 +120,23 @@ export const TOOLS = [
         since: { type: "string", format: "date-time", description: "この日時以降に投稿されたものだけ（任意・ISO 8601・タイムゾーンつき）" },
       },
       required: ["platform"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "list_feedback",
+    title: "投稿への評価を読む",
+    description:
+      "音沙汰（tayori）のアプリで付けられた投稿への評価（rating: up＝良い・down＝不要）とメモを、新しい順に返す（最大500件）。" +
+      "どんな投稿が良く、どんな投稿が不要だったかを見て、次に拾う投稿の選び方に活かす。since（ISO 8601）を省くと直近14日、platform で x か instagram に絞れる。" +
+      "結果は JSON で { since, feedback: [{ post_id, platform, author_handle, url, kind, tags, pick_reason, rating, note, rated_at }] }。読み取りのみ",
+    inputSchema: {
+      type: "object",
+      properties: {
+        since: { type: "string", format: "date-time", description: "この日時以降に評価されたものだけ（任意・ISO 8601・タイムゾーンつき・省略で直近14日）" },
+        platform: { type: "string", enum: ["x", "instagram"], description: '"x" か "instagram"（任意）' },
+      },
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -137,6 +166,20 @@ async function callTool(c: Context<AppEnv>, name: string, args: Record<string, u
     if (r === "too_many_posts") return toolText({ error: "too_many_posts", message: `send at most ${MAX_SOCIAL_POSTS} posts per call` }, true);
     // 弾いた行があれば isError（入った行は入っている・数は本文に）
     return toolText(r, r.rejected.length > 0);
+  }
+  if (name === "list_feedback") {
+    let since: string | undefined;
+    if (args.since !== undefined && args.since !== null && args.since !== "") {
+      const t = normalizeIsoTime(args.since);
+      if (!t) return toolText({ error: "bad_since", message: "since must be ISO 8601 with a time zone" }, true);
+      since = t;
+    }
+    let platform: "x" | "instagram" | undefined;
+    if (args.platform !== undefined && args.platform !== null && args.platform !== "") {
+      if (!isPlatform(args.platform)) return toolText({ error: "bad_platform", message: 'platform must be "x" or "instagram"' }, true);
+      platform = args.platform;
+    }
+    return toolText(await listSocialFeedback(c.env.DB, { since, platform }, now));
   }
   // list_known_post_ids
   if (!isPlatform(args.platform)) return toolText({ error: "bad_platform", message: 'platform must be "x" or "instagram"' }, true);
@@ -178,7 +221,8 @@ export async function handleMcp(c: Context<AppEnv>, now: Date, defaultSource: st
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
           instructions:
-            "音沙汰（tayori）へ X・Instagram の投稿を届ける口。list_known_post_ids で既にある post_id を確かめ、新しい投稿だけを add_posts で送る。本文は改変しない",
+            "音沙汰（tayori）へ X・Instagram の投稿を届ける口。list_known_post_ids で既にある post_id を確かめ、新しい投稿だけを add_posts で送る。本文は改変しない。" +
+            "訳は text を直さず任意の text_ja に、種別・タグ・拾った理由も任意の kind・tags・pick_reason に入れる。実行の頭で list_feedback を読み、啓輔さんの評価（良い／不要）とメモを次の選び方に活かす",
         }),
       );
     }

@@ -592,6 +592,13 @@ const MAX_POST_TEXT = 30000;
 const MAX_MEDIA = 20;
 const MAX_URL = 2048;
 const MAX_QUOTED_JSON = 50000;
+const MAX_TEXT_JA = 10000;
+const MAX_TAGS = 10;
+const MAX_TAG_LEN = 30;
+const MAX_PICK_REASON = 200;
+export const MAX_FEEDBACK_NOTE = 200;
+export const MAX_FEEDBACK_ROWS = 500;
+export const FEEDBACK_DEFAULT_DAYS = 14;
 
 /** 投稿の URL として受け付けるホスト（正規 URL でないものを弾く） */
 const PLATFORM_HOSTS: Record<SocialPlatform, string[]> = {
@@ -620,12 +627,23 @@ export interface SocialPostInput {
   view_count: number | null;
   quoted: Record<string, unknown> | null;
   source: string;
+  /** 段階4.5: 任意。Grok Bot の訳・種別・タグ・拾った理由（text は改変しない） */
+  text_ja: string | null;
+  kind: SocialKind | null;
+  tags: string[];
+  pick_reason: string | null;
 }
+
+export type SocialKind = "post" | "article";
+export type SocialRating = "up" | "down";
 
 export interface SocialPostView extends SocialPostInput {
   id: number;
   fetched_at: string;
   read_at: string | null;
+  /** 段階4.5: アプリでの評価（無ければ null） */
+  rating: SocialRating | null;
+  note: string | null;
 }
 
 export interface SocialAddResult {
@@ -725,6 +743,32 @@ export function normalizeSocialPost(v: unknown, defaultSource: string): SocialPo
     if (typeof p.source !== "string" || !/^[A-Za-z0-9_.-]{1,50}$/.test(p.source)) return "source must be a short name like grok-bot";
     source = p.source;
   }
+  // 段階4.5 の任意項目（省略・null 可）
+  let textJa: string | null = null;
+  if (p.text_ja !== undefined && p.text_ja !== null) {
+    if (typeof p.text_ja !== "string" || p.text_ja.length === 0 || [...p.text_ja].length > MAX_TEXT_JA) return `text_ja must be a string of 1-${MAX_TEXT_JA} characters or null`;
+    textJa = p.text_ja;
+  }
+  let kind: SocialKind | null = null;
+  if (p.kind !== undefined && p.kind !== null) {
+    if (p.kind !== "post" && p.kind !== "article") return 'kind must be "post", "article" or null';
+    kind = p.kind;
+  }
+  const tags: string[] = [];
+  if (p.tags !== undefined && p.tags !== null) {
+    if (!Array.isArray(p.tags) || p.tags.length > MAX_TAGS) return `tags must be an array of up to ${MAX_TAGS} strings`;
+    for (const t of p.tags) {
+      if (typeof t !== "string") return "tags must be an array of strings";
+      const tt = t.trim();
+      if ([...tt].length > MAX_TAG_LEN) return `each tag must be up to ${MAX_TAG_LEN} characters`;
+      if (tt && !tags.includes(tt)) tags.push(tt);
+    }
+  }
+  let pickReason: string | null = null;
+  if (p.pick_reason !== undefined && p.pick_reason !== null) {
+    if (typeof p.pick_reason !== "string" || [...p.pick_reason].length > MAX_PICK_REASON) return `pick_reason must be a string up to ${MAX_PICK_REASON} characters or null`;
+    pickReason = p.pick_reason.trim() ? p.pick_reason : null;
+  }
   return {
     platform,
     post_id: p.post_id,
@@ -738,6 +782,10 @@ export function normalizeSocialPost(v: unknown, defaultSource: string): SocialPo
     ...counts,
     quoted,
     source,
+    text_ja: textJa,
+    kind,
+    tags,
+    pick_reason: pickReason,
   };
 }
 
@@ -767,8 +815,9 @@ export async function addSocialPosts(
       db
         .prepare(
           `INSERT INTO social_posts (platform, post_id, url, author_name, author_handle, author_avatar_url, text, media, posted_at,
-             like_count, repost_count, reply_count, view_count, quoted, source, fetched_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             like_count, repost_count, reply_count, view_count, quoted, source, fetched_at,
+             text_ja, kind, tags, pick_reason)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (platform, post_id) DO NOTHING RETURNING id`,
         )
         .bind(
@@ -788,6 +837,10 @@ export async function addSocialPosts(
           p.quoted === null ? null : JSON.stringify(p.quoted),
           p.source,
           fetchedAt,
+          p.text_ja,
+          p.kind,
+          JSON.stringify(p.tags),
+          p.pick_reason,
         ),
     ),
   );
@@ -795,9 +848,10 @@ export async function addSocialPosts(
   return { inserted, skipped: ok.length - inserted, rejected };
 }
 
-interface SocialRow extends Omit<SocialPostView, "media" | "quoted"> {
+interface SocialRow extends Omit<SocialPostView, "media" | "quoted" | "tags"> {
   media: string;
   quoted: string | null;
+  tags: string;
 }
 
 function socialView(r: SocialRow): SocialPostView {
@@ -809,36 +863,51 @@ function socialView(r: SocialRow): SocialPostView {
       return fallback;
     }
   };
-  return { ...r, media: parse<SocialMedia[]>(r.media, []), quoted: parse<Record<string, unknown> | null>(r.quoted, null) };
+  return {
+    ...r,
+    media: parse<SocialMedia[]>(r.media, []),
+    quoted: parse<Record<string, unknown> | null>(r.quoted, null),
+    tags: parse<string[]>(r.tags, []),
+  };
 }
 
 /** 投稿の一覧（新しい順）。before は posted_at（それより前）か next の値（posted_at|id） */
 export async function listSocialPosts(
   db: D1Database,
-  q: { platform?: SocialPlatform; before?: { posted_at: string; id: number | null }; limit?: number },
+  q: { platform?: SocialPlatform; kind?: SocialKind; tag?: string; before?: { posted_at: string; id: number | null }; limit?: number },
 ): Promise<{ posts: SocialPostView[]; next: string | null }> {
   const limit = Math.min(Math.max(q.limit ?? SOCIAL_PAGE_SIZE, 1), MAX_SOCIAL_PAGE);
   const where: string[] = [];
   const args: (string | number)[] = [];
   if (q.platform) {
-    where.push("platform = ?");
+    where.push("p.platform = ?");
     args.push(q.platform);
+  }
+  if (q.kind) {
+    where.push("p.kind = ?");
+    args.push(q.kind);
+  }
+  if (q.tag) {
+    where.push("EXISTS (SELECT 1 FROM json_each(p.tags) WHERE value = ?)");
+    args.push(q.tag);
   }
   if (q.before) {
     if (q.before.id === null) {
-      where.push("posted_at < ?");
+      where.push("p.posted_at < ?");
       args.push(q.before.posted_at);
     } else {
-      where.push("(posted_at < ? OR (posted_at = ? AND id < ?))");
+      where.push("(p.posted_at < ? OR (p.posted_at = ? AND p.id < ?))");
       args.push(q.before.posted_at, q.before.posted_at, q.before.id);
     }
   }
   const { results } = await db
     .prepare(
-      `SELECT id, platform, post_id, url, author_name, author_handle, author_avatar_url, text, media, posted_at,
-         like_count, repost_count, reply_count, view_count, quoted, source, fetched_at, read_at
-       FROM social_posts ${where.length ? "WHERE " + where.join(" AND ") : ""}
-       ORDER BY posted_at DESC, id DESC LIMIT ?`,
+      `SELECT p.id, p.platform, p.post_id, p.url, p.author_name, p.author_handle, p.author_avatar_url, p.text, p.media, p.posted_at,
+         p.like_count, p.repost_count, p.reply_count, p.view_count, p.quoted, p.source, p.fetched_at, p.read_at,
+         p.text_ja, p.kind, p.tags, p.pick_reason, f.rating AS rating, f.note AS note
+       FROM social_posts p LEFT JOIN social_feedback f ON f.platform = p.platform AND f.post_id = p.post_id
+       ${where.length ? "WHERE " + where.join(" AND ") : ""}
+       ORDER BY p.posted_at DESC, p.id DESC LIMIT ?`,
     )
     .bind(...args, limit + 1)
     .all<SocialRow>();
@@ -882,4 +951,110 @@ export async function markSocialPostsRead(db: D1Database, ids: number[], now: Da
     .bind(now.toISOString(), ...uniq)
     .run();
   return r.meta?.changes ?? 0;
+}
+
+// ---------------- 段階4.5: タグ一覧・評価（social_feedback） ----------------
+
+/** 直近 90 日の投稿のタグを多い順に（同数はタグの昇順） */
+export async function listSocialTags(
+  db: D1Database,
+  platform: SocialPlatform | undefined,
+  now: Date,
+  limit = 30,
+): Promise<{ tag: string; count: number }[]> {
+  const from = new Date(now.getTime() - PURGE_DAYS * 86400_000).toISOString();
+  const { results } = await db
+    .prepare(
+      `SELECT j.value AS tag, COUNT(*) AS count FROM social_posts p, json_each(p.tags) j
+       WHERE p.posted_at >= ? ${platform ? "AND p.platform = ?" : ""}
+       GROUP BY j.value ORDER BY count DESC, tag ASC LIMIT ?`,
+    )
+    .bind(...(platform ? [from, platform] : [from]), limit)
+    .all<{ tag: string; count: number }>();
+  return results.map((r) => ({ tag: r.tag, count: Number(r.count) }));
+}
+
+export interface SocialFeedbackResult {
+  rating: SocialRating | null;
+  note: string | null;
+  rated_at: string | null;
+}
+
+/**
+ * 投稿（social_posts.id）の評価を付ける・押し直す・解除する。rating が null なら行を消す。
+ * note が undefined なら今のメモを保つ（評価を変えたときも）。投稿が無ければ "not_found"
+ */
+export async function setSocialFeedback(
+  db: D1Database,
+  id: number,
+  rating: SocialRating | null,
+  note: string | null | undefined,
+  now: Date,
+): Promise<SocialFeedbackResult | "not_found"> {
+  const post = await db
+    .prepare("SELECT platform, post_id, author_handle, url, kind, tags, pick_reason FROM social_posts WHERE id = ?")
+    .bind(id)
+    .first<{ platform: string; post_id: string; author_handle: string; url: string; kind: string | null; tags: string; pick_reason: string | null }>();
+  if (!post) return "not_found";
+  if (rating === null) {
+    await db.prepare("DELETE FROM social_feedback WHERE platform = ? AND post_id = ?").bind(post.platform, post.post_id).run();
+    return { rating: null, note: null, rated_at: null };
+  }
+  const ratedAt = now.toISOString();
+  const cleanNote = note === undefined ? undefined : note === null || note.trim() === "" ? null : note;
+  await db
+    .prepare(
+      `INSERT INTO social_feedback (platform, post_id, author_handle, url, kind, tags, pick_reason, rating, note, rated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (platform, post_id) DO UPDATE SET rating = excluded.rating, rated_at = excluded.rated_at,
+         note = ${cleanNote === undefined ? "social_feedback.note" : "excluded.note"}`,
+    )
+    .bind(post.platform, post.post_id, post.author_handle, post.url, post.kind, post.tags, post.pick_reason, rating, cleanNote ?? null, ratedAt)
+    .run();
+  const row = await db
+    .prepare("SELECT rating, note, rated_at FROM social_feedback WHERE platform = ? AND post_id = ?")
+    .bind(post.platform, post.post_id)
+    .first<{ rating: SocialRating; note: string | null; rated_at: string }>();
+  return row ?? { rating, note: cleanNote ?? null, rated_at: ratedAt };
+}
+
+export interface SocialFeedbackRow {
+  post_id: string;
+  platform: SocialPlatform;
+  author_handle: string;
+  url: string;
+  kind: SocialKind | null;
+  tags: string[];
+  pick_reason: string | null;
+  rating: SocialRating;
+  note: string | null;
+  rated_at: string;
+}
+
+/** 評価を新しい順に（MCP の list_feedback）。since を省けば直近 FEEDBACK_DEFAULT_DAYS 日・最大 MAX_FEEDBACK_ROWS 件 */
+export async function listSocialFeedback(
+  db: D1Database,
+  q: { since?: string; platform?: SocialPlatform },
+  now: Date,
+): Promise<{ since: string; feedback: SocialFeedbackRow[] }> {
+  const since = q.since ?? new Date(now.getTime() - FEEDBACK_DEFAULT_DAYS * 86400_000).toISOString();
+  const { results } = await db
+    .prepare(
+      `SELECT post_id, platform, author_handle, url, kind, tags, pick_reason, rating, note, rated_at FROM social_feedback
+       WHERE rated_at >= ? ${q.platform ? "AND platform = ?" : ""} ORDER BY rated_at DESC, post_id DESC LIMIT ?`,
+    )
+    .bind(...(q.platform ? [since, q.platform] : [since]), MAX_FEEDBACK_ROWS)
+    .all<Omit<SocialFeedbackRow, "tags"> & { tags: string }>();
+  return {
+    since,
+    feedback: results.map((r) => {
+      let tags: string[] = [];
+      try {
+        tags = JSON.parse(r.tags) as string[];
+      } catch {
+        /* 空のまま */
+      }
+      return { ...r, tags };
+    }),
+  };
 }
