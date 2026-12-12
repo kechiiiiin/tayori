@@ -64,6 +64,8 @@ final class SocialTranslator {
 
     /// 表示用の状態。まだ enqueue されていない投稿でも原文を見せないよう、訳が要るものは .pending にする
     func state(for post: SocialPost) -> State {
+        // Grok の訳（text_ja）があればそれが訳。端末内翻訳は呼ばない
+        if let ja = post.textJa, !ja.isEmpty { return .translated(ja) }
         let key = post.translationKey
         if let s = states[key] { return s }
         if let t = cache.text(for: key) { return .translated(t) }
@@ -94,6 +96,7 @@ final class SocialTranslator {
 
     /// 投稿を訳の待ち行列へ（既に判定済みなら何もしない）
     func request(_ post: SocialPost) {
+        if let ja = post.textJa, !ja.isEmpty { return }
         let key = post.translationKey
         guard states[key] == nil else { return }
         if let t = cache.text(for: key) {
@@ -133,6 +136,7 @@ final class SocialTranslator {
     func translateInstalled(_ posts: [SocialPost]) async {
         var byLang: [String: (lang: Locale.Language, jobs: [(key: String, text: String)])] = [:]
         for p in posts {
+            if let ja = p.textJa, !ja.isEmpty { continue }
             let key = p.translationKey
             if states[key] != nil && states[key] != .pending { continue }
             if let t = cache.text(for: key) {

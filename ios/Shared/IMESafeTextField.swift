@@ -12,6 +12,8 @@ struct IMESafeTextField: UIViewRepresentable {
     var autocapitalization: UITextAutocapitalizationType = .none
     var font: UIFont = .preferredFont(forTextStyle: .subheadline)
     var onSubmit: () -> Void = {}
+    /// 編集が終わった（フォーカスが外れた）
+    var onEndEditing: () -> Void = {}
 
     func makeUIView(context: Context) -> UITextField {
         let f = UITextField()
@@ -44,6 +46,11 @@ struct IMESafeTextField: UIViewRepresentable {
 
         @objc func changed(_ f: UITextField) {
             parent.text = f.text ?? ""
+        }
+
+        func textFieldDidEndEditing(_ f: UITextField) {
+            parent.text = f.text ?? ""
+            parent.onEndEditing()
         }
 
         func textFieldShouldReturn(_ f: UITextField) -> Bool {

@@ -26,9 +26,11 @@ struct SocialTimelineView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     ForEach(store.posts) { post in
-                        SocialPostCard(post: post, translator: store.translator) { media, i in
-                            viewer = SocialMediaViewerItem(media: media, tapped: i)
-                        }
+                        SocialPostCard(post: post, translator: store.translator,
+                                       onOpenMedia: { media, i in viewer = SocialMediaViewerItem(media: media, tapped: i) },
+                                       onTag: { t in Task { await store.setTag(t) } },
+                                       onRate: { r in Task { await store.rate(post, r) } },
+                                       onNote: { n in Task { await store.setNote(post, n) } })
                             .onAppear {
                                 store.translator.request(post)
                                 Task { await store.loadMoreIfNeeded(after: post) }
@@ -50,6 +52,22 @@ struct SocialTimelineView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                SocialFilterBar(store: store)
+            }
+            .overlay(alignment: .bottom) {
+                if let e = store.feedbackError {
+                    Text(e)
+                        .font(.footnote)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 12)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("social-feedback-error")
+                }
+            }
+            .animation(.default, value: store.feedbackError)
             .refreshable { await store.reload(userInitiated: true) }
             #if DEBUG
             // 撮影用: -tayoriSocialScrollVideo で動画の投稿まで送る
@@ -76,7 +94,15 @@ struct SocialTimelineView: View {
         .task {
             // 保存した一覧（または先読みの結果）はもう出ている。古ければ裏で読み直し、訳し終えてから差し替わる
             await store.refreshIfStale(reason: "tab")
+            await store.refreshTags()
             #if DEBUG
+            // 撮影用: -tayoriSocialFilter kind=article / tag=AI で絞り込んだ状態から始める
+            let fargs = ProcessInfo.processInfo.arguments
+            if let i = fargs.firstIndex(of: "-tayoriSocialFilter"), i + 1 < fargs.count {
+                let v = fargs[i + 1]
+                if v.hasPrefix("kind=") { await store.setKind(String(v.dropFirst(5))) }
+                if v.hasPrefix("tag=") { await store.setTag(String(v.dropFirst(4))) }
+            }
             // 撮影用: -tayoriSocialPlayURL <mp4 の URL> でその動画を全画面ビューアで再生
             let args = ProcessInfo.processInfo.arguments
             if let i = args.firstIndex(of: "-tayoriSocialPlayURL"), i + 1 < args.count {
@@ -121,6 +147,49 @@ struct SocialTimelineView: View {
             ContentUnavailableView("まだ投稿がありません", systemImage: "bubble.left.and.bubble.right",
                                    description: Text("Grok Bot が送った X の投稿がここに並びます。下へ引いて更新できます。"))
         }
+    }
+}
+
+/// タイムラインの上の横スクロールのチップ列: 「すべて」「記事」「ポスト」とタグ（上位）。選んだ状態は端末に覚えない
+private struct SocialFilterBar: View {
+    let store: SocialStore
+    static let tagLimit = 12
+
+    var body: some View {
+        let f = store.filter
+        let shownTags = Array(store.tags.prefix(Self.tagLimit).map(\.tag))
+        let tags = (f.tag.map { shownTags.contains($0) ? shownTags : [$0] + shownTags }) ?? shownTags
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip("すべて", selected: f.isEmpty, id: "all") { Task { await store.clearFilter() } }
+                chip("記事", selected: f.kind == "article", id: "kind-article") { Task { await store.setKind("article") } }
+                chip("ポスト", selected: f.kind == "post", id: "kind-post") { Task { await store.setKind("post") } }
+                ForEach(tags, id: \.self) { t in
+                    chip("#\(t)", selected: f.tag == t, id: "tag-\(t)") { Task { await store.setTag(t) } }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .frame(height: 46)
+        .frame(maxWidth: .infinity)
+        .background(Color(uiColor: .systemBackground))
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityIdentifier("social-filter-bar")
+    }
+
+    private func chip(_ title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color(uiColor: .label))
+                .background(selected ? Color(uiColor: .label) : Color(uiColor: .systemBackground), in: Capsule())
+                .overlay(Capsule().strokeBorder(selected ? Color(uiColor: .label) : Color(uiColor: .separator), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("social-filter-\(id)")
     }
 }
 

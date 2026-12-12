@@ -17,12 +17,29 @@ struct SocialPostCard: View {
     var now: Date = Date()
     /// 画像を押した: (その投稿・引用の media, 押した位置)
     var onOpenMedia: ([SocialMedia], Int) -> Void = { _, _ in }
+    /// タグのチップを押した（そのタグで絞り込む）
+    var onTag: (String) -> Void = { _ in }
+    /// 評価を押した（"up"／"down"・同じものをもう一度で解除はストア側）
+    var onRate: (String) -> Void = { _ in }
+    /// メモを確定した（Return かフォーカスが外れたとき）
+    var onNote: (String) -> Void = { _ in }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             SocialAvatar(url: post.authorAvatarUrl, name: post.displayName, size: XStyle.avatar)
             VStack(alignment: .leading, spacing: 4) {
                 SocialHeader(name: post.displayName, handle: post.authorHandle, postedAt: post.postedAt, now: now, compact: false)
+                SocialKindAndTags(kind: post.kind, tags: post.tags, onTag: onTag)
+                if let reason = post.pickReason, !reason.isEmpty {
+                    Label {
+                        Text(reason).lineLimit(1)
+                    } icon: {
+                        Image(systemName: "lightbulb")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("social-pick-reason")
+                }
                 bodyText
                 if !post.media.isEmpty {
                     SocialMediaGrid(media: post.media) { onOpenMedia(post.media, $0) }
@@ -32,8 +49,16 @@ struct SocialPostCard: View {
                     SocialQuotedCard(quoted: q, now: now, onOpenMedia: onOpenMedia)
                         .padding(.top, 6)
                 }
-                SocialMetrics(post: post)
-                    .padding(.top, 6)
+                HStack(spacing: 8) {
+                    SocialMetrics(post: post)
+                    Spacer(minLength: 0)
+                    SocialRatingButtons(rating: post.rating, onRate: onRate)
+                }
+                .padding(.top, 6)
+                if post.rating != nil {
+                    SocialNoteField(note: post.note ?? "", onCommit: onNote)
+                        .padding(.top, 2)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -62,7 +87,7 @@ struct SocialPostCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        TranslationToggle(state: state, original: original) { translator.toggleOriginal(post) }
+        TranslationToggle(state: state, original: original, fromGrok: post.textJa?.isEmpty == false) { translator.toggleOriginal(post) }
     }
 }
 
@@ -92,6 +117,8 @@ struct SocialPendingText: View {
 private struct TranslationToggle: View {
     let state: SocialTranslator.State
     let original: Bool
+    /// Grok Bot が付けた訳（text_ja）か、端末内の翻訳か
+    var fromGrok = false
     let toggle: () -> Void
 
     var body: some View {
@@ -101,7 +128,7 @@ private struct TranslationToggle: View {
         case .pending:
             label("翻訳中…", action: nil)
         case .translated:
-            label(original ? "原文" : "翻訳", action: original ? "翻訳を表示" : "原文を表示")
+            label(original ? "原文" : (fromGrok ? "Grok の訳" : "翻訳"), action: original ? "翻訳を表示" : "原文を表示")
         case .failed(let reason):
             label("原文 · \(reason)", action: nil)
         }
@@ -123,6 +150,97 @@ private struct TranslationToggle: View {
         .foregroundStyle(.secondary)
         .lineLimit(1)
         .padding(.top, 2)
+    }
+}
+
+/// ヘッダの下: 記事なら小さな「記事」の印、タグは小さなチップ（押すとそのタグで絞り込む）
+struct SocialKindAndTags: View {
+    let kind: String?
+    let tags: [String]
+    var onTag: (String) -> Void = { _ in }
+
+    var body: some View {
+        if kind == "article" || !tags.isEmpty {
+            FlowLayout(spacing: 5) {
+                if kind == "article" {
+                    Label("記事", systemImage: "doc.text")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(Theme.memoInk)
+                        .background(Theme.accentSoft, in: Capsule())
+                        .accessibilityIdentifier("social-kind-article")
+                }
+                ForEach(tags, id: \.self) { t in
+                    Button { onTag(t) } label: {
+                        Text("#\(t)")
+                            .font(.caption2)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .foregroundStyle(.secondary)
+                            .background(Theme.chip, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("social-tag-\(t)")
+                }
+            }
+            .padding(.vertical, 1)
+        }
+    }
+}
+
+/// 指標の行の右端の 👍／👎（SF Symbols）。押すと塗りつぶし・同じものをもう一度で解除
+struct SocialRatingButtons: View {
+    let rating: String?
+    let onRate: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            button("up", filled: "hand.thumbsup.fill", plain: "hand.thumbsup", label: "良い")
+            button("down", filled: "hand.thumbsdown.fill", plain: "hand.thumbsdown", label: "不要")
+        }
+    }
+
+    private func button(_ value: String, filled: String, plain: String, label: String) -> some View {
+        let on = rating == value
+        return Button { onRate(value) } label: {
+            Image(systemName: on ? filled : plain)
+                .font(.system(size: 16))
+                .foregroundStyle(on ? Theme.accent : Color.secondary)
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(on ? "\(label)（押すと解除）" : label)
+        .accessibilityIdentifier("social-rate-\(value)")
+    }
+}
+
+/// 評価の下のメモ（任意・200字まで）。Return かフォーカスが外れたときに送る。日本語入力の確定の Return では送らない
+struct SocialNoteField: View {
+    let note: String
+    let onCommit: (String) -> Void
+    @State private var text: String
+
+    init(note: String, onCommit: @escaping (String) -> Void) {
+        self.note = note
+        self.onCommit = onCommit
+        _text = State(initialValue: note)
+    }
+
+    var body: some View {
+        IMESafeTextField(text: $text, placeholder: "メモ（任意）", returnKey: .done,
+                         font: .preferredFont(forTextStyle: .footnote),
+                         onSubmit: {
+                             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                             onCommit(text)
+                         },
+                         onEndEditing: { onCommit(text) })
+            .frame(height: 30)
+            .padding(.horizontal, 10)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .onChange(of: note) { _, new in if new != text { text = new } }
+            .accessibilityIdentifier("social-note")
     }
 }
 

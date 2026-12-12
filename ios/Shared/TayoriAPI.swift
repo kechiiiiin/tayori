@@ -257,11 +257,25 @@ final class TayoriAPI: @unchecked Sendable {
     // MARK: - X・Instagram の投稿（段階4）
 
     /// 新しい順。before に前のページの next を渡すと続き
-    func socialPosts(platform: String, before: String? = nil, limit: Int? = nil) async throws -> SocialPage {
+    func socialPosts(platform: String, before: String? = nil, limit: Int? = nil, filter: SocialFilter = SocialFilter()) async throws -> SocialPage {
         var q = [URLQueryItem(name: "platform", value: platform)]
+        if let kind = filter.kind { q.append(URLQueryItem(name: "kind", value: kind)) }
+        if let tag = filter.tag { q.append(URLQueryItem(name: "tag", value: tag)) }
         if let before { q.append(URLQueryItem(name: "before", value: before)) }
         if let limit { q.append(URLQueryItem(name: "limit", value: String(limit))) }
         return try await call("GET", "/api/social/posts", query: q)
+    }
+
+    /// 絞り込みチップ用のタグ（直近 90 日・多い順）
+    func socialTags(platform: String) async throws -> [SocialTagCount] {
+        let r: SocialTagsResponse = try await call("GET", "/api/social/tags", query: [URLQueryItem(name: "platform", value: platform)])
+        return r.tags
+    }
+
+    /// 評価を付ける・押し直す（"up"／"down"）・解除する（nil）。note はメモ（nil・空で消す）
+    func setSocialFeedback(id: Int, rating: String?, note: String?) async throws -> SocialFeedbackResult {
+        let body: [String: Any] = ["rating": rating ?? NSNull(), "note": note ?? NSNull()]
+        return try await call("PUT", "/api/social/posts/\(id)/feedback", body: body)
     }
 
     /// 画面に出た投稿を既読に（social_posts.id・最大 200 件）。新しく既読になった数を返す

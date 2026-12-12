@@ -13,22 +13,28 @@ enum SocialDemo {
     static func posts() -> [SocialPost] {
         func p(_ id: Int, _ name: String?, _ handle: String, avatar: String?, _ text: String, sec: Double,
                media: [SocialMedia] = [], reply: Int? = nil, repost: Int? = nil, like: Int? = nil, view: Int? = nil,
-               quoted: SocialQuoted? = nil) -> SocialPost {
+               quoted: SocialQuoted? = nil, textJa: String? = nil, kind: String? = nil, tags: [String] = [],
+               reason: String? = nil, rating: String? = nil, note: String? = nil) -> SocialPost {
             SocialPost(id: id, platform: "x", postId: "18640000000000000\(id)", url: "https://x.com/\(handle)/status/18640000000000000\(id)",
                        authorName: name, authorHandle: handle, authorAvatarUrl: avatar, text: text, media: media,
                        postedAt: ago(sec), likeCount: like, repostCount: repost, replyCount: reply, viewCount: view,
-                       quoted: quoted, readAt: nil)
+                       quoted: quoted, readAt: nil, textJa: textJa, kind: kind, tags: tags, pickReason: reason, rating: rating, note: note)
         }
         return [
             p(1, "Simon Willison", "simonw", avatar: img("simonw-avatar", 96, 96),
               "I've been running Claude Code against a 40k line codebase for a week. The trick that helped most: keep a short NOTES.md the agent updates after every task. Write-up here: https://simonwillison.net/2026/Nov/29/notes/",
-              sec: 180, reply: 42, repost: 318, like: 2_874, view: 412_000),
+              sec: 180, reply: 42, repost: 318, like: 2_874, view: 412_000,
+              kind: "article", tags: ["AI", "エージェント"], reason: "長いコードベースでの運用ノウハウで、記事としてまとまっている",
+              rating: "up", note: "こういう実運用の話がほしい"),
             p(2, "npaka", "npaka123", avatar: nil,
               "MCP サーバーを Cloudflare Workers で立てる手順をまとめました。状態を持たない Streamable HTTP なら 100 行くらいで動きます。",
-              sec: 2 * 3600 + 120, reply: 3, repost: 41, like: 265, view: 18_400),
+              sec: 2 * 3600 + 120, reply: 3, repost: 41, like: 265, view: 18_400,
+              kind: "post", tags: ["MCP", "Cloudflare"], reason: "Workers で MCP を立てる手順（音沙汰の口と同じ構成）"),
             p(3, "宝玉", "dotey", avatar: img("dotey-avatar", 96, 96),
               "试了一下新的 coding agent，最大的感受是：上下文管理比模型本身更重要。把任务拆小，每一步都让它写测试。",
-              sec: 5 * 3600, reply: 12, repost: 88, like: 640),
+              sec: 5 * 3600, reply: 12, repost: 88, like: 640,
+              textJa: "新しいコーディングエージェントを試した。いちばんの実感は、モデルの性能よりコンテキストの管理のほうが大事だということ。タスクを小さく分けて、一歩ごとにテストを書かせる。",
+              kind: "post", tags: ["AI", "テスト"], reason: "小さく分けてテストを書かせる運用の実感"),
             p(4, "Google DeepMind", "GoogleDeepMind", avatar: img("deepmind-avatar", 96, 96),
               "A look inside the lab: four snapshots from this week's robotics demos.",
               sec: 9 * 3600, media: (1...4).map { SocialMedia(type: "image", url: img("lab\($0)", 600, 600)) },
@@ -38,7 +44,8 @@ enum SocialDemo {
               sec: 20 * 3600, reply: 8, repost: 95, like: 1_020, view: 88_000,
               quoted: SocialQuoted(postId: "1", url: "https://x.com/eugeneyan/status/1", authorName: "Eugene Yan", authorHandle: "eugeneyan",
                                    text: "Memory for agents isn't one thing. It's at least three: scratchpad, episodic log, and distilled rules.",
-                                   postedAt: ago(26 * 3600), media: [SocialMedia(type: "image", url: img("memory"))])),
+                                   postedAt: ago(26 * 3600), media: [SocialMedia(type: "image", url: img("memory"))]),
+              kind: "post", tags: ["AI", "エージェント"], reason: "エージェントの記憶の整理に使える", rating: "down"),
             p(6, "Cursor", "cursor_ai", avatar: img("cursor-avatar", 96, 96),
               "Background agents now run your test suite before opening a PR. Short demo ↓",
               sec: 30 * 3600, media: [SocialMedia(type: "video", url: "https://video.twimg.com/ext_tw_video/1864000000000000006/pu/vid/avc1/1280x720/demo.mp4",
@@ -49,6 +56,13 @@ enum SocialDemo {
               sec: 3 * 86400, media: [SocialMedia(type: "image", url: img("hike1", 600, 800)), SocialMedia(type: "image", url: img("hike2", 600, 800))],
               like: 45_000),
         ]
+    }
+
+    /// 絞り込みチップ用のタグ（多い順・同数はタグ順）
+    static func tagCounts(_ posts: [SocialPost]) -> [SocialTagCount] {
+        var n: [String: Int] = [:]
+        for p in posts { for t in p.tags { n[t, default: 0] += 1 } }
+        return n.map { SocialTagCount(tag: $0.key, count: $0.value) }.sorted { ($0.count, $1.tag) > ($1.count, $0.tag) }
     }
 
     /// デモの訳し手（Translation を使わず translations を返す）。訳の無い投稿は「言語データがありません」で原文に。

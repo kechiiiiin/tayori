@@ -550,6 +550,140 @@ final class SocialTests: XCTestCase {
         let n = try d.decode(SocialMedia.self, from: Data(#"{"type":"video","url":"https://v/a.mp4"}"#.utf8))
         XCTAssertNil(n.thumbnailUrl)
     }
+    // MARK: - 段階4.5: 訳（text_ja）・種別・タグ・評価・絞り込み
+
+    func testNewFieldsDecodeAndOldDataStillDecodes() throws {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        let base = #""id":5,"platform":"x","post_id":"9","url":"https://x.com/a/status/9","author_handle":"a","text":"Hi","media":[],"posted_at":"2026-12-01T00:00:00Z""#
+        let old = try d.decode(SocialPost.self, from: Data("{\(base)}".utf8))
+        XCTAssertNil(old.textJa); XCTAssertNil(old.kind); XCTAssertEqual(old.tags, []); XCTAssertNil(old.pickReason)
+        XCTAssertNil(old.rating); XCTAssertNil(old.note)
+        let new = try d.decode(SocialPost.self, from: Data(
+            "{\(base),\"text_ja\":\"こんにちは\",\"kind\":\"article\",\"tags\":[\"AI\",\"iOS\"],\"pick_reason\":\"理由\",\"rating\":\"up\",\"note\":\"メモ\"}".utf8))
+        XCTAssertEqual(new.textJa, "こんにちは"); XCTAssertEqual(new.kind, "article"); XCTAssertEqual(new.tags, ["AI", "iOS"])
+        XCTAssertEqual(new.pickReason, "理由"); XCTAssertEqual(new.rating, "up"); XCTAssertEqual(new.note, "メモ")
+        // 保存（snake_case でなく camelCase で書く）→ 読み戻し
+        let back = try JSONDecoder().decode(SocialPost.self, from: JSONEncoder().encode(new))
+        XCTAssertEqual(back, new)
+    }
+
+    @MainActor
+    func testTextJaIsShownAsTranslationWithoutCallingTheEngine() async {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = GateEngine()
+        let t = SocialTranslator(cache: TranslationCache(fileURL: url), engine: { _, texts in try await engine.run(texts) })
+        var p = post(1, english)
+        p.textJa = "Grok の訳"
+        XCTAssertEqual(t.state(for: p), .translated("Grok の訳"))
+        XCTAssertTrue(t.enqueue([p]).isEmpty, "待たない")
+        await t.translateInstalled([p])
+        XCTAssertTrue(engine.calls.isEmpty, "端末内翻訳は呼ばない")
+        // 原文への切り替えは今のまま
+        t.toggleOriginal(p)
+        XCTAssertTrue(t.showingOriginal.contains(p.translationKey))
+        // 日本語の本文でも text_ja があれば訳として出す
+        var ja = post(2, "これは日本語。")
+        XCTAssertEqual(t.state(for: ja), .notNeeded)
+        ja.textJa = "別の訳"
+        XCTAssertEqual(t.state(for: ja), .translated("別の訳"))
+    }
+
+    @MainActor
+    func testFilterRefetchesAndPaginatesWithTheFilter() async {
+        final class Seen: @unchecked Sendable { var filters: [SocialFilter] = []; var befores: [String?] = [] }
+        let seen = Seen()
+        var a = post(1, "日本語の記事"); a.kind = "article"; a.tags = ["AI"]
+        var b = post(2, "日本語のポスト"); b.kind = "post"; b.tags = ["AI", "iOS"]
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = SocialStore(translator: SocialTranslator(cache: TranslationCache(fileURL: url)), snapshotURL: nil,
+                                filteredFetch: { before, f in
+            seen.filters.append(f); seen.befores.append(before)
+            let list = [a, b].filter { (f.kind == nil || $0.kind == f.kind) && (f.tag == nil || $0.tags.contains(f.tag!)) }
+            return SocialPage(posts: list, next: before == nil && f.tag == "AI" ? "c1" : nil)
+        }, fetchTags: { [SocialTagCount(tag: "AI", count: 2), SocialTagCount(tag: "iOS", count: 1)] })
+        await store.reload()
+        XCTAssertEqual(store.posts.map(\.id), [1, 2])
+        XCTAssertEqual(store.tags.map(\.tag), ["AI", "iOS"])
+        await store.setKind("article")
+        XCTAssertEqual(store.filter, SocialFilter(kind: "article", tag: nil))
+        XCTAssertEqual(store.posts.map(\.id), [1])
+        await store.setTag("AI")
+        XCTAssertEqual(store.filter, SocialFilter(kind: "article", tag: "AI"), "種別とタグは組み合わせられる")
+        await store.loadMoreIfNeeded(after: store.posts.last!)
+        XCTAssertEqual(seen.filters.last, SocialFilter(kind: "article", tag: "AI"))
+        XCTAssertEqual(seen.befores.last, "c1", "続きも同じ絞り込みで")
+        await store.setTag("AI") // もう一度で外す
+        XCTAssertEqual(store.filter, SocialFilter(kind: "article", tag: nil))
+        await store.clearFilter()
+        XCTAssertTrue(store.filter.isEmpty)
+        XCTAssertEqual(store.posts.map(\.id), [1, 2])
+    }
+
+    @MainActor
+    func testFilteredListIsNotSavedAsTheSnapshot() async {
+        let snap = tempFile(), cache = tempFile()
+        defer { try? FileManager.default.removeItem(at: snap); try? FileManager.default.removeItem(at: cache) }
+        let all = [post(1, "日本語の投稿1"), post(2, "日本語の投稿2")]
+        let store = SocialStore(translator: SocialTranslator(cache: TranslationCache(fileURL: cache)), snapshotURL: snap,
+                                filteredFetch: { _, f in SocialPage(posts: f.tag == nil ? all : [all[0]], next: nil) }, fetchTags: { [] })
+        await store.reload()
+        await store.setTag("x")
+        XCTAssertEqual(store.posts.count, 1)
+        XCTAssertEqual(SocialSnapshot.load(from: snap)?.posts.count, 2, "絞り込んだ一覧で保存を上書きしない")
+        let ok = await store.backgroundRefresh()
+        XCTAssertFalse(ok, "絞り込み中は裏の更新で差し替えない")
+    }
+
+    @MainActor
+    func testRatingToggleNoteAndRevertOnFailure() async {
+        struct Boom: Error {}
+        final class Sent: @unchecked Sendable { var calls: [(Int, String?, String?)] = []; var fail = false }
+        let sent = Sent()
+        let snap = tempFile(), cache = tempFile()
+        defer { try? FileManager.default.removeItem(at: snap); try? FileManager.default.removeItem(at: cache) }
+        let p = post(7, "日本語の投稿")
+        let store = SocialStore(translator: SocialTranslator(cache: TranslationCache(fileURL: cache)), snapshotURL: snap,
+                                filteredFetch: { _, _ in SocialPage(posts: [p], next: nil) }, fetchTags: { [] },
+                                sendFeedback: { id, rating, note in
+            sent.calls.append((id, rating, note))
+            if sent.fail { throw Boom() }
+            return SocialFeedbackResult(rating: rating, note: note, ratedAt: "2026-12-12T00:00:00Z")
+        })
+        await store.reload()
+        await store.rate(p, "up")
+        XCTAssertEqual(store.posts[0].rating, "up")
+        // 押し直し（up → down）
+        await store.rate(p, "down")
+        XCTAssertEqual(store.posts[0].rating, "down")
+        // メモ（評価があるときだけ・変わらなければ送らない）
+        await store.setNote(p, "  不要だった  ")
+        XCTAssertEqual(store.posts[0].note, "不要だった")
+        let n = sent.calls.count
+        await store.setNote(p, "不要だった")
+        XCTAssertEqual(sent.calls.count, n)
+        XCTAssertEqual(sent.calls.last?.1, "down")
+        XCTAssertEqual(sent.calls.last?.2, "不要だった")
+        // 保存した一覧にも評価が入る
+        XCTAssertEqual(SocialSnapshot.load(from: snap)?.posts.first?.rating, "down")
+        // 失敗したら元に戻して知らせる
+        sent.fail = true
+        await store.rate(p, "up")
+        XCTAssertEqual(store.posts[0].rating, "down")
+        XCTAssertEqual(store.feedbackError, "評価を送れませんでした")
+        sent.fail = false
+        // 同じものをもう一度で解除（メモも消える）
+        await store.rate(p, "down")
+        XCTAssertNil(store.posts[0].rating)
+        XCTAssertNil(store.posts[0].note)
+        XCTAssertNil(sent.calls.last?.1)
+        // 評価が無ければメモは送らない
+        let m = sent.calls.count
+        await store.setNote(p, "メモだけ")
+        XCTAssertEqual(sent.calls.count, m)
+    }
 }
 
 private final class Counter: @unchecked Sendable {

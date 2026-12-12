@@ -397,11 +397,74 @@ struct SocialPost: Codable, Identifiable, Hashable, Sendable {
     let viewCount: Int?
     let quoted: SocialQuoted?
     var readAt: String?
+    /// 段階4.5: Grok Bot が付けた任意の項目（無ければ nil／空）。text_ja は Grok の訳（あれば端末内翻訳は呼ばない）
+    var textJa: String? = nil
+    /// "post" | "article"
+    var kind: String? = nil
+    var tags: [String] = []
+    var pickReason: String? = nil
+    /// アプリでの評価: "up" | "down"（無ければ nil）とメモ
+    var rating: String? = nil
+    var note: String? = nil
 
     /// 訳を覚えるときの鍵（post_id ごと）
     var translationKey: String { "\(platform):\(postId)" }
     var link: URL? { URL(string: url) }
     var displayName: String { authorName ?? authorHandle }
+}
+
+extension SocialPost {
+    /// 新しい項目（0012 より前の Worker・古い保存データ）が無くても読める
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        platform = try c.decode(String.self, forKey: .platform)
+        postId = try c.decode(String.self, forKey: .postId)
+        url = try c.decode(String.self, forKey: .url)
+        authorName = try c.decodeIfPresent(String.self, forKey: .authorName)
+        authorHandle = try c.decode(String.self, forKey: .authorHandle)
+        authorAvatarUrl = try c.decodeIfPresent(String.self, forKey: .authorAvatarUrl)
+        text = try c.decode(String.self, forKey: .text)
+        media = try c.decodeIfPresent([SocialMedia].self, forKey: .media) ?? []
+        postedAt = try c.decode(String.self, forKey: .postedAt)
+        likeCount = try c.decodeIfPresent(Int.self, forKey: .likeCount)
+        repostCount = try c.decodeIfPresent(Int.self, forKey: .repostCount)
+        replyCount = try c.decodeIfPresent(Int.self, forKey: .replyCount)
+        viewCount = try c.decodeIfPresent(Int.self, forKey: .viewCount)
+        quoted = try c.decodeIfPresent(SocialQuoted.self, forKey: .quoted)
+        readAt = try c.decodeIfPresent(String.self, forKey: .readAt)
+        textJa = try c.decodeIfPresent(String.self, forKey: .textJa)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        pickReason = try c.decodeIfPresent(String.self, forKey: .pickReason)
+        rating = try c.decodeIfPresent(String.self, forKey: .rating)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+    }
+}
+
+struct SocialTagCount: Codable, Hashable, Identifiable, Sendable {
+    let tag: String
+    let count: Int
+    var id: String { tag }
+}
+
+struct SocialTagsResponse: Codable, Sendable {
+    let tags: [SocialTagCount]
+}
+
+/// PUT /api/social/posts/:id/feedback の答え（rating が nil なら解除）
+struct SocialFeedbackResult: Codable, Sendable {
+    let rating: String?
+    let note: String?
+    let ratedAt: String?
+}
+
+/// X タブの絞り込み（種別とタグは1つずつ・組み合わせ可）。端末には覚えない
+struct SocialFilter: Equatable, Sendable {
+    /// "post" | "article"
+    var kind: String? = nil
+    var tag: String? = nil
+    var isEmpty: Bool { kind == nil && tag == nil }
 }
 
 struct SocialPage: Codable, Sendable {

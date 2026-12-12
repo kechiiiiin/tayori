@@ -45,6 +45,11 @@ final class SocialStore {
 
     /// before（続きのカーソル）を受けて 1 ページ取る
     typealias Fetch = @MainActor (_ before: String?) async throws -> SocialPage
+    /// 絞り込みつきの取得（テスト・デモの差し替え用）
+    typealias FilteredFetch = @MainActor (_ before: String?, _ filter: SocialFilter) async throws -> SocialPage
+    typealias TagsFetch = @MainActor () async throws -> [SocialTagCount]
+    /// 評価を送る（social_posts.id・rating・メモ）。失敗は投げる
+    typealias FeedbackSend = @MainActor (_ id: Int, _ rating: String?, _ note: String?) async throws -> SocialFeedbackResult
 
     private(set) var posts: [SocialPost] = []
     private(set) var next: String?
@@ -56,10 +61,18 @@ final class SocialStore {
     private(set) var loadedOnce = false
     /// 最後に取得して一覧に入れた時刻（保存した一覧から読み戻したときはその時刻）
     private(set) var lastFetchedAt: Date?
+    /// 絞り込み（端末には覚えない）。変えると一覧を読み直す
+    private(set) var filter = SocialFilter()
+    /// 絞り込みチップ用のタグ（多い順）
+    private(set) var tags: [SocialTagCount] = []
+    /// 評価を送れなかったときの短い知らせ（数秒で消す）
+    private(set) var feedbackError: String?
 
     let translator: SocialTranslator
 
-    @ObservationIgnored private var fetch: Fetch
+    @ObservationIgnored private var fetch: FilteredFetch
+    @ObservationIgnored private var fetchTags: TagsFetch
+    @ObservationIgnored private var sendFeedback: FeedbackSend
     @ObservationIgnored private var pendingRead: Set<Int> = []
     /// 一覧の保存先（nil なら覚えない: デモ・テスト）
     @ObservationIgnored private let snapshotURL: URL?
@@ -76,8 +89,13 @@ final class SocialStore {
     init(translator: SocialTranslator? = nil,
          snapshotURL: URL? = SocialSnapshot.defaultURL,
          now: @escaping () -> Date = Date.init,
-         fetch: @escaping Fetch = { try await TayoriAPI.shared.socialPosts(platform: "x", before: $0) }) {
+         fetch: Fetch? = nil,
+         filteredFetch: FilteredFetch? = nil,
+         fetchTags: @escaping TagsFetch = { try await TayoriAPI.shared.socialTags(platform: "x") },
+         sendFeedback: @escaping FeedbackSend = { try await TayoriAPI.shared.setSocialFeedback(id: $0, rating: $1, note: $2) }) {
         self.now = now
+        self.fetchTags = fetchTags
+        self.sendFeedback = sendFeedback
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         let demo = args.contains("-tayoriSocialDemo")
@@ -93,7 +111,13 @@ final class SocialStore {
         self.snapshotURL = snapshotURL
         self.translator = translator ?? SocialTranslator()
         #endif
-        self.fetch = fetch
+        if let filteredFetch {
+            self.fetch = filteredFetch
+        } else if let fetch {
+            self.fetch = { before, _ in try await fetch(before) }
+        } else {
+            self.fetch = { before, filter in try await TayoriAPI.shared.socialPosts(platform: "x", before: before, filter: filter) }
+        }
         if let url = self.snapshotURL, let snap = SocialSnapshot.load(from: url), !snap.posts.isEmpty {
             posts = snap.posts
             next = snap.next
@@ -156,7 +180,7 @@ final class SocialStore {
         let clock = ContinuousClock()
         let t0 = clock.now
         do {
-            let page = try await fetch(nil)
+            let page = try await fetch(nil, filter)
             let t1 = clock.now
             if userInitiated { translator.clearGivenUp() }
             let ready = await translated(page.posts)
@@ -165,7 +189,7 @@ final class SocialStore {
             next = page.next
             error = nil
             lastFetchedAt = now()
-            if let snapshotURL {
+            if let snapshotURL, filter.isEmpty {
                 SocialSnapshot(posts: ready, next: page.next, fetchedAt: lastFetchedAt!).save(to: snapshotURL)
             }
             let t3 = clock.now
@@ -175,6 +199,7 @@ final class SocialStore {
             socialLog.info("refresh failed reason=\(reason, privacy: .public) after=\(Self.ms(clock.now - t0), privacy: .public)ms")
         }
         loadedOnce = true
+        await refreshTags()
         #if DEBUG
         if demoAutoRefresh {
             demoAutoRefresh = false
@@ -191,11 +216,11 @@ final class SocialStore {
     /// 訳せないものが残れば一覧は差し替えない（前面に来たときの経路で、訳し終えてから入れる）
     @discardableResult
     func backgroundRefresh() async -> Bool {
-        guard inFlight == nil, !isDemo else { return false }
+        guard inFlight == nil, !isDemo, filter.isEmpty else { return false }
         let clock = ContinuousClock()
         let t0 = clock.now
         do {
-            let page = try await fetch(nil)
+            let page = try await fetch(nil, SocialFilter())
             let t1 = clock.now
             await translator.translateInstalled(page.posts)
             let t2 = clock.now
@@ -204,7 +229,7 @@ final class SocialStore {
                 socialLog.info("bg refresh not applied posts=\(page.posts.count, privacy: .public) untranslated=\(missing.count, privacy: .public) fetch=\(Self.ms(t1 - t0), privacy: .public)ms translate=\(Self.ms(t2 - t1), privacy: .public)ms")
                 return false
             }
-            guard inFlight == nil else { return false } // 前面の読み込みが始まっていたらそちらに任せる
+            guard inFlight == nil, filter.isEmpty else { return false } // 前面の読み込みが始まっていたらそちらに任せる
             posts = page.posts
             next = page.next
             error = nil
@@ -231,7 +256,7 @@ final class SocialStore {
         isLoadingMore = true
         defer { isLoadingMore = false }
         do {
-            let page = try await fetch(cursor)
+            let page = try await fetch(cursor, filter)
             let known = Set(posts.map(\.id))
             let fresh = page.posts.filter { !known.contains($0.id) }
             let pending = translator.enqueue(fresh)
@@ -242,6 +267,84 @@ final class SocialStore {
         } catch {
             // 続きの失敗は黙って次に末尾へ来たときにやり直す
         }
+    }
+
+    // MARK: - 絞り込み
+
+    /// 種別（"post"／"article"・同じものをもう一度で外す）。一覧を読み直す
+    func setKind(_ kind: String?) async {
+        await apply(SocialFilter(kind: kind == filter.kind ? nil : kind, tag: filter.tag))
+    }
+
+    /// タグ（同じものをもう一度で外す）
+    func setTag(_ tag: String?) async {
+        await apply(SocialFilter(kind: filter.kind, tag: tag == filter.tag ? nil : tag))
+    }
+
+    func clearFilter() async {
+        await apply(SocialFilter())
+    }
+
+    private func apply(_ new: SocialFilter) async {
+        guard new != filter else { return }
+        filter = new
+        posts = []
+        next = nil
+        error = nil
+        await reload(userInitiated: true, reason: "filter")
+    }
+
+    func refreshTags() async {
+        if let t = try? await fetchTags() { tags = t }
+    }
+
+    // MARK: - 評価
+
+    /// 評価を付ける・押し直す・外す（同じものをもう一度押すと外す）。すぐ画面に反映し、送れなければ戻して知らせる
+    func rate(_ post: SocialPost, _ rating: String) async {
+        guard let i = posts.firstIndex(where: { $0.id == post.id }) else { return }
+        let new: String? = posts[i].rating == rating ? nil : rating
+        await submitFeedback(id: post.id, rating: new, note: new == nil ? nil : posts[i].note)
+    }
+
+    /// メモを送る（評価が付いているときだけ）。変わっていなければ送らない
+    func setNote(_ post: SocialPost, _ text: String) async {
+        guard let i = posts.firstIndex(where: { $0.id == post.id }), let rating = posts[i].rating else { return }
+        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        guard clean != (posts[i].note ?? "") else { return }
+        await submitFeedback(id: post.id, rating: rating, note: clean.isEmpty ? nil : clean)
+    }
+
+    private func submitFeedback(id: Int, rating: String?, note: String?) async {
+        guard let i = posts.firstIndex(where: { $0.id == id }) else { return }
+        let before = (posts[i].rating, posts[i].note)
+        posts[i].rating = rating
+        posts[i].note = rating == nil ? nil : note
+        if isDemo { return }
+        do {
+            let r = try await sendFeedback(id, rating, note)
+            if let j = posts.firstIndex(where: { $0.id == id }) {
+                posts[j].rating = r.rating
+                posts[j].note = r.note
+            }
+            persistSnapshot()
+        } catch {
+            if let j = posts.firstIndex(where: { $0.id == id }) {
+                posts[j].rating = before.0
+                posts[j].note = before.1
+            }
+            feedbackError = "評価を送れませんでした"
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                feedbackError = nil
+            }
+        }
+    }
+
+    /// 保存している一覧（絞り込んでいないときだけ）を今の状態で書き直す
+    private func persistSnapshot() {
+        guard let snapshotURL, filter.isEmpty, let at = lastFetchedAt else { return }
+        SocialSnapshot(posts: posts, next: next, fetchedAt: at).save(to: snapshotURL)
     }
 
     // MARK: - 既読
@@ -284,13 +387,17 @@ final class SocialStore {
         let all = SocialDemo.posts()
         if showOriginal { translator.showingOriginal = Set(all.map(\.translationKey)) }
         var first = autoRefresh
-        fetch = { _ in
+        fetch = { _, filter in
+            let list = all.filter { p in
+                (filter.kind == nil || p.kind == filter.kind) && (filter.tag == nil || p.tags.contains(filter.tag!))
+            }
             if first {
                 first = false
-                return SocialPage(posts: Array(all.dropFirst(2)), next: nil)
+                return SocialPage(posts: Array(list.dropFirst(2)), next: nil)
             }
-            return SocialPage(posts: all, next: nil)
+            return SocialPage(posts: list, next: nil)
         }
+        fetchTags = { SocialDemo.tagCounts(all) }
     }
     #endif
 }
