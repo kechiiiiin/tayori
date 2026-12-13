@@ -217,9 +217,9 @@ struct AddPodcastView: View {
             Section {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    IMESafeTextField(text: $term, placeholder: "番組の名前で探す", returnKey: .search, autocapitalization: .none) {
+                    IMESafeTextField(text: $term, placeholder: "番組の名前で探す", returnKey: .search, autocapitalization: .none, onSubmit: {
                         Task { await search() }
-                    }
+                    })
                     .frame(height: 36)
                     if searching { ProgressView() }
                 }
@@ -241,9 +241,9 @@ struct AddPodcastView: View {
                 Text("名前で探す（Apple Podcasts の目録）").textCase(nil)
             }
             Section {
-                IMESafeTextField(text: $url, placeholder: "https://…/feed.xml", keyboard: .URL, returnKey: .go, autocapitalization: .none) {
+                IMESafeTextField(text: $url, placeholder: "https://…/feed.xml", keyboard: .URL, returnKey: .go, autocapitalization: .none, onSubmit: {
                     Task { await add(url) }
-                }
+                })
                 .frame(height: 36)
                 Button {
                     Task { await add(url) }

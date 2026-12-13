@@ -20,6 +20,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
+    # 無ラベルの後置クロージャが後ろの引数に結び付く（Swift 5 の後ろ向き照合）のを止める。IMESafeTextField の onSubmit が効かなくなった原因
+    OTHER_SWIFT_FLAGS: "$(inherited) -Werror TrailingClosureMatching"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
     TARGETED_DEVICE_FAMILY: "1,2"

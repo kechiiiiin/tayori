@@ -40,7 +40,7 @@ struct ShareView: View {
                 CategoryPicker(categories: categories, selection: $selection) { creating = true }
                 if creating {
                     HStack(spacing: 8) {
-                        IMESafeTextField(text: $newName, placeholder: "新しいカテゴリの名前", returnKey: .done) { createCategory() }
+                        IMESafeTextField(text: $newName, placeholder: "新しいカテゴリの名前", returnKey: .done, onSubmit: { createCategory() })
                             .frame(height: 22)
                             .padding(8)
                             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(uiColor: .separator), lineWidth: 1))

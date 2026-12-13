@@ -598,7 +598,7 @@ struct QueueNameSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(editor.target == nil ? "キューを作る" : "キューの名前を変える").font(.headline)
-            IMESafeTextField(text: $name, placeholder: "例: 通勤・寝る前", returnKey: .done, autocapitalization: .none) { save() }
+            IMESafeTextField(text: $name, placeholder: "例: 通勤・寝る前", returnKey: .done, autocapitalization: .none, onSubmit: { save() })
                 .frame(height: 40)
                 .padding(.horizontal, 10)
                 .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10))

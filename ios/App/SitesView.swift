@@ -81,7 +81,7 @@ struct SitesView: View {
 
     private var addBox: some View {
         VStack(alignment: .leading, spacing: 8) {
-            IMESafeTextField(text: $url, placeholder: "サイトか RSS の URL を貼る", keyboard: .URL, returnKey: .go) { add() }
+            IMESafeTextField(text: $url, placeholder: "サイトか RSS の URL を貼る", keyboard: .URL, returnKey: .go, onSubmit: { add() })
                 .frame(height: 22)
                 .padding(10)
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(uiColor: .separator), lineWidth: 1))
@@ -281,7 +281,7 @@ struct CategoryNameSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(editor.target == nil ? "カテゴリを作る" : "名前を変える").font(.headline)
-            IMESafeTextField(text: $name, placeholder: "例: 仕事", returnKey: .done) { save() }
+            IMESafeTextField(text: $name, placeholder: "例: 仕事", returnKey: .done, onSubmit: { save() })
                 .frame(height: 22)
                 .padding(10)
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(uiColor: .separator), lineWidth: 1))

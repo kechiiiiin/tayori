@@ -4,6 +4,9 @@ import UIKit
 /// Return で送る1行の入力欄。**IME の変換中（マークドテキストがある間）の Return は確定だけにして送らない**。
 /// SwiftUI の TextField.onSubmit はハードウェアキーボード（iPad・Mac）の変換確定でも呼ばれることがあるので、
 /// UITextField の markedTextRange を見て確かめる。
+/// **呼び出しでは `onSubmit:` をラベル付きで渡す**（後置クロージャにしない）。Swift 5 モードでは無ラベルの後置クロージャが
+/// 後ろの `onEndEditing` に結び付き、Return で何も起きず、フォーカスが外れたときに走ってしまう（2026-12 検索キーが効かなかった原因）。
+/// project.yml で TrailingClosureMatching の警告をエラーにしてある。
 struct IMESafeTextField: UIViewRepresentable {
     @Binding var text: String
     var placeholder: String

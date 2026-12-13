@@ -231,6 +231,16 @@ final class TayoriAPI: @unchecked Sendable {
 
     /// iTunes Search API で番組を名前で探す（音沙汰の Worker は通さない・認証なし）
     func searchPodcasts(_ term: String) async throws -> [PodcastSearchResult] {
+        #if DEBUG
+        // -tayoriPodcastSearchStub: ネットに出ず、語を名前に含む架空の番組を2件返す（UI テスト用）
+        if ProcessInfo.processInfo.arguments.contains("-tayoriPodcastSearchStub") {
+            try? await Task.sleep(for: .milliseconds(300))
+            return (1...2).map {
+                PodcastSearchResult(collectionId: $0, collectionName: "\(term)ラジオ \($0)", artistName: "テスト",
+                                    feedUrl: "https://example.com/stub-\($0).xml", artworkUrl600: nil, artworkUrl100: nil)
+            }
+        }
+        #endif
         var c = URLComponents(string: "https://itunes.apple.com/search")!
         c.queryItems = [
             URLQueryItem(name: "media", value: "podcast"),
